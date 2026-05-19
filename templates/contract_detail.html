@@ -83,7 +83,7 @@
                 <p class="text-xs text-base-content/50 mt-1">自动抓取结果默认"待确认"。已确认且未付清的记录会出现在下月导出中。</p>
             </div>
             <form method="post" action="{{ url_for('payment_plans_confirm_all', contract_id=contract.id) }}" class="contents">
-                <button type="submit" class="btn btn-ghost btn-sm">全部确认</button>
+                <button type="submit" class="btn btn-ghost btn-sm" title="仅批量确认有金额且有日期或触发条件、置信度不是低的记录">确认完整项</button>
             </form>
         </div>
 
@@ -111,7 +111,7 @@
                                 <input type="hidden" name="plan_{{ i }}_expected_trigger_date" value="{{ p.expected_trigger_date or '' }}">
                                 <span class="confidence-badge badge badge-xs mt-1
                                     {% if p.confidence == 'high' %}badge-success
-                                    {% elif p.confidence == 'med' %}badge-warning
+                                    {% elif p.confidence == 'medium' %}badge-warning
                                     {% else %}badge-ghost{% endif %}">
                                     {{ confidence_labels.get(p.confidence, p.confidence or '低') }}
                                 </span>
@@ -156,7 +156,7 @@
                         </tr>
                         {% else %}
                         <tr>
-                            <td colspan="14" class="text-center py-8 text-base-content/40">没有识别到付款条款，可以手动新增付款计划。</td>
+                            <td colspan="14" class="empty-cell text-center py-8 text-base-content/40">没有识别到付款条款，可以手动新增付款计划。</td>
                         </tr>
                         {% endfor %}
                     </tbody>

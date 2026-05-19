@@ -20,6 +20,10 @@ STRONG_PAYMENT_KEYWORDS = (
     '付款', '支付', '付清', '结算', '预付款', '定金', '尾款', '余款',
     '质保金', '保证金', '货款', '价款', '款项',
 )
+PAYMENT_ACTION_KEYWORDS = (
+    '付款', '支付', '付清', '结算', '预付款', '预付', '定金', '尾款',
+    '余款', '质保金', '保证金', '一次总付', '分期支付',
+)
 TRIGGER_ONLY_KEYWORDS = ('验收', '发票', '开票', '货到', '到货')
 PLANISH_NO_MONEY_KEYWORDS = (
     '一次总付', '分期支付', '预付款', '尾款', '余款', '质保金',
@@ -27,6 +31,10 @@ PLANISH_NO_MONEY_KEYWORDS = (
 )
 EXCLUDE_PAYMENT_KEYWORDS = (
     '不得', '报销', '赔偿', '违约金', '罚金', '滞纳金', '责任方',
+)
+PRICE_SUMMARY_KEYWORDS = (
+    '合同总价款', '合同款项', '订购', '不含税金额', '税额',
+    '增值税', '税率', '含税', '大写', '小写',
 )
 
 EVENT_LABELS = {
@@ -83,7 +91,7 @@ def extract_payment_plans(text, contract_amount=None, sign_date=''):
             continue
         seen.add(key)
         deduped.append(plan)
-    return deduped[:30]
+    return _trim_plans(deduped, contract_amount)[:30]
 
 
 def _payment_snippets(text):
@@ -100,7 +108,7 @@ def _payment_snippets(text):
 
 
 def _split_segments(snippet):
-    parts = [p.strip() for p in re.split(r'[，,；;。]+', snippet) if p.strip()]
+    parts = [p.strip() for p in re.split(r'[；;。]+', snippet) if p.strip()]
     useful = []
     for part in parts:
         if _is_candidate_clause(part):
@@ -111,17 +119,30 @@ def _split_segments(snippet):
 def _is_candidate_clause(text):
     if any(k in text for k in EXCLUDE_PAYMENT_KEYWORDS):
         return False
+    if _looks_like_price_summary(text):
+        return False
     has_money = bool(_extract_ratios(text) or _extract_amounts(text))
+    has_action = any(k in text for k in PAYMENT_ACTION_KEYWORDS)
     has_strong = any(k in text for k in STRONG_PAYMENT_KEYWORDS)
     has_trigger = any(k in text for k in TRIGGER_ONLY_KEYWORDS)
     has_planish = any(k in text for k in PLANISH_NO_MONEY_KEYWORDS)
-    if has_money and (has_strong or has_trigger):
+    if has_money and (has_action or (has_strong and has_trigger)):
         return True
     if has_planish:
         return True
-    if has_strong and has_trigger:
+    if has_action and has_trigger:
         return True
     return False
+
+
+def _looks_like_price_summary(text):
+    has_price_summary = any(k in text for k in PRICE_SUMMARY_KEYWORDS)
+    if not has_price_summary:
+        return False
+    has_action = any(k in text for k in PAYMENT_ACTION_KEYWORDS)
+    if has_action:
+        return False
+    return bool(_extract_amounts(text) or _extract_ratios(text))
 
 
 def _parse_segment(segment, contract_amount, sign_date):
@@ -204,6 +225,9 @@ def _make_plan(segment, phase_name, trigger_event, trigger_days, due_date, ratio
 def _extract_ratios(text):
     ratios = []
     for m in re.finditer(r'(\d+(?:\.\d+)?)\s*%', text):
+        context = text[max(0, m.start() - 8):min(len(text), m.end() + 8)]
+        if any(k in context for k in ('增值税', '税率', '税额')):
+            continue
         ratios.append(float(m.group(1)))
     for m in re.finditer(r'百分之([零一二三四五六七八九十百两\d.]+)', text):
         parsed = _parse_cn_number(m.group(1))
@@ -249,6 +273,59 @@ def _extract_date(text, sign_date=''):
         except ValueError:
             return ''
     return ''
+
+
+def _trim_plans(plans, contract_amount):
+    cleaned = []
+    for plan in plans:
+        amount = plan.get('due_amount')
+        ratio = plan.get('ratio')
+        source = plan.get('source_text') or ''
+        if amount is None and ratio is None and not any(k in source for k in PAYMENT_ACTION_KEYWORDS):
+            continue
+        if _looks_like_price_summary(source):
+            continue
+        cleaned.append(plan)
+
+    try:
+        contract_total = float(contract_amount) if contract_amount is not None else None
+    except (TypeError, ValueError):
+        contract_total = None
+    if not contract_total:
+        return cleaned
+
+    def score(plan):
+        source = plan.get('source_text') or ''
+        value = 0
+        if plan.get('due_date'):
+            value += 4
+        if plan.get('trigger_event') not in ('其他', '', None):
+            value += 2
+        if plan.get('ratio') is not None:
+            value += 2
+        if any(k in source for k in ('第', '笔', '期', '分期', '尾款', '预付款', '质保金')):
+            value += 2
+        if plan.get('confidence') == 'high':
+            value += 2
+        elif plan.get('confidence') == 'medium':
+            value += 1
+        return value
+
+    amount_plans = [p for p in cleaned if p.get('due_amount') is not None]
+    total_due = sum(float(p.get('due_amount') or 0) for p in amount_plans)
+    if total_due <= contract_total * 1.05:
+        return cleaned
+
+    selected = []
+    running = 0
+    for plan in sorted(cleaned, key=score, reverse=True):
+        amount = float(plan.get('due_amount') or 0)
+        if amount and running + amount > contract_total * 1.05:
+            continue
+        selected.append(plan)
+        running += amount
+    selected.sort(key=lambda p: (p.get('due_date') or '9999-12-31', p.get('id') or 0))
+    return selected
 
 
 def _detect_event(text, explicit_date=''):

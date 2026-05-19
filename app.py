@@ -137,6 +137,22 @@ def _safe_template_path(name):
     return os.path.join(template_def.TEMPLATES_DIR, filename)
 
 
+def _template_path_from_session(data):
+    template_path_data = data.get('template_path', '')
+    if template_path_data and os.path.exists(template_path_data):
+        return template_path_data
+
+    template_filename = data.get('template_filename', '')
+    if template_filename:
+        try:
+            path = _safe_template_path(template_filename)
+        except ValueError:
+            return ''
+        if os.path.exists(path):
+            return path
+    return ''
+
+
 def _field_key_from_label(label, fallback):
     key = re.sub(r'[^\w一-鿿]', '_', label or '')
     key = re.sub(r'_+', '_', key).strip('_')
@@ -150,6 +166,39 @@ def _unique_key(base_key, fields):
         key = f'{base_key}_{counter}'
         counter += 1
     return key
+
+
+def _safe_filename_part(value, fallback='合同'):
+    text = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', '_', str(value or '')).strip(' ._')
+    return (text[:80] or fallback)
+
+
+def _counterparty_batch_keys(fields, submitted_key=''):
+    keys = []
+    if submitted_key:
+        target = next((f for f in fields if f.get('key') == submitted_key), None)
+        keys.append(submitted_key)
+        if target:
+            label = target.get('label')
+            for field in fields:
+                key = field.get('key')
+                if key and key != submitted_key and field.get('label') == label:
+                    keys.append(key)
+        return list(dict.fromkeys(keys))
+
+    keywords = [
+        '对方单位', '对方名称', '供应商', '供方', '卖方',
+        '乙方单位名称', '乙方名称', '客户名称', 'counterparty',
+    ]
+    for field in fields:
+        if field.get('field_type') == 'table':
+            continue
+        haystack = f'{field.get("label", "")} {field.get("key", "")}'
+        if any(keyword in haystack for keyword in keywords):
+            key = field.get('key')
+            if key:
+                keys.append(key)
+    return list(dict.fromkeys(keys))
 
 
 def _looks_like_repeat_row(row_data, row_index):
@@ -524,6 +573,7 @@ def template_manual_save():
     save_session_data(sid, {
         'template_name': template_name,
         'template_path': path,
+        'template_filename': os.path.basename(path),
         'stored_name': stored_name,
         'step': 'editor',
     })
@@ -558,6 +608,7 @@ def template_editor(name):
     save_session_data(sid, {
         'template_name': tpl.name,
         'template_path': path,
+        'template_filename': os.path.basename(path),
         'stored_name': tpl.data.get('source_docx', ''),
         'step': 'editor',
     })
@@ -815,6 +866,100 @@ def _next_month_range(today=None):
     return start.strftime('%Y-%m-%d'), end.strftime('%Y-%m-%d')
 
 
+def _form_value_for_field(field, fallback_index):
+    fid = field.get('id', fallback_index)
+    value = request.form.get(f'field_{fid}')
+    if value is None and fid != fallback_index:
+        value = request.form.get(f'field_{fallback_index}')
+    return value if value is not None else ''
+
+
+def _apply_submitted_table_columns(fields):
+    errors = []
+    for i, field in enumerate(fields):
+        if field.get('field_type') != 'table':
+            continue
+        fid = field.get('id', i)
+        cols_raw = request.form.get(f'table_cols_{fid}')
+        if not cols_raw and fid != i:
+            cols_raw = request.form.get(f'table_cols_{i}')
+        if not cols_raw:
+            continue
+        try:
+            submitted_cols = json.loads(cols_raw)
+        except (json.JSONDecodeError, TypeError):
+            errors.append(f'{field.get("label", field.get("key"))} 的列定义格式错误')
+            continue
+        if isinstance(submitted_cols, list) and submitted_cols:
+            field['columns'] = submitted_cols
+    return errors
+
+
+def _parse_submitted_field_values(fields):
+    field_values = {}
+    input_errors = []
+    for i, field in enumerate(fields):
+        key = field['key']
+        raw_val = _form_value_for_field(field, i).strip()
+
+        if field.get('field_type') == 'table':
+            try:
+                rows_data = json.loads(raw_val) if raw_val else []
+            except (json.JSONDecodeError, TypeError):
+                input_errors.append(f'{field.get("label", key)} 的表格数据格式错误')
+                rows_data = []
+            if not isinstance(rows_data, list):
+                input_errors.append(f'{field.get("label", key)} 的表格数据必须是数组')
+                rows_data = []
+            try:
+                rows_data = _filter_table_rows(field, rows_data)
+            except ValueError as e:
+                input_errors.append(str(e))
+                rows_data = []
+            field_values[key] = rows_data
+        else:
+            field_values[key] = raw_val
+    return field_values, input_errors
+
+
+def _recalculate_table_fields(fields, field_values):
+    for field in fields:
+        if field.get('field_type') != 'table':
+            continue
+        rows_data = field_values.get(field['key'], [])
+        if not isinstance(rows_data, list):
+            rows_data = []
+        columns = field.get('columns', [])
+        for row in rows_data:
+            if not isinstance(row, dict):
+                continue
+            for col in columns:
+                if col.get('field_type') != 'calculated' or not col.get('formula'):
+                    continue
+                col_key = col.get('key')
+                if not col_key:
+                    continue
+                try:
+                    ctx = {}
+                    for c in columns:
+                        ck = c.get('key')
+                        if not ck:
+                            continue
+                        ctx[ck] = _to_calc_number(row.get(ck, '0'))
+                    result = field_eval.safe_eval(col['formula'], ctx)
+                    decimals = int(col.get('decimal_places', 2))
+                    row[col_key] = field_eval.format_number(result, decimals)
+                except (field_eval.FormulaError, ValueError, TypeError):
+                    row[col_key] = '?'
+
+
+def _docx_write_order(fields):
+    ordered = field_eval.sort_fields_by_dependency(fields)
+    fixed_fields = [field for field in ordered if field.get('field_type') != 'table']
+    table_fields = [field for field in ordered if field.get('field_type') == 'table']
+    return fixed_fields + table_fields
+
+
 @app.route('/template-defaults', methods=['POST'])
 def save_template_defaults():
     """把当前填写内容保存为模板预制内容，供下次填写时自动带出。"""
@@ -827,7 +972,7 @@ def save_template_defaults():
     except (FileNotFoundError, json.JSONDecodeError):
         return jsonify({'success': False, 'message': '会话已失效，请重新选择模板'}), 400
 
-    template_path_data = data.get('template_path', '')
+    template_path_data = _template_path_from_session(data)
     if not template_path_data or not os.path.exists(template_path_data):
         return jsonify({'success': False, 'message': '模板文件不存在'}), 404
 
@@ -884,7 +1029,7 @@ def generate():
     except (FileNotFoundError, json.JSONDecodeError):
         return redirect(url_for('index'))
 
-    template_path_data = data.get('template_path', '')
+    template_path_data = _template_path_from_session(data)
     if not template_path_data or not os.path.exists(template_path_data):
         print(f'[生成错误] 模板文件不存在: {template_path_data}')
         return '未找到模板数据，请返回重新选择模板', 400
@@ -895,72 +1040,15 @@ def generate():
 
     print(f'[生成] 模板: {tpl.name}, 字段数: {len(fields)}, source_docx: {source_docx}')
 
-    # 应用编辑器提交的动态列定义（表格字段的列 CRUD）
-    for field in fields:
-        if field.get('field_type') == 'table':
-            cols_raw = request.form.get(f'table_cols_{field["id"]}')
-            if cols_raw:
-                try:
-                    submitted_cols = json.loads(cols_raw)
-                    if submitted_cols:
-                        field['columns'] = submitted_cols
-                except (json.JSONDecodeError, TypeError):
-                    pass
-
-    # 收集所有字段值
-    field_values = {}
-    input_errors = []
-    for i, field in enumerate(fields):
-        key = field['key']
-        raw_val = request.form.get(f'field_{i}', '').strip()
-
-        if field['field_type'] == 'table':
-            try:
-                rows_data = json.loads(raw_val) if raw_val else []
-            except (json.JSONDecodeError, TypeError):
-                input_errors.append(f'{field.get("label", key)} 的表格数据格式错误')
-                rows_data = []
-            if not isinstance(rows_data, list):
-                input_errors.append(f'{field.get("label", key)} 的表格数据必须是数组')
-                rows_data = []
-            try:
-                rows_data = _filter_table_rows(field, rows_data)
-            except ValueError as e:
-                input_errors.append(str(e))
-                rows_data = []
-            field_values[key] = rows_data
-        elif field['field_type'] == 'calculated':
-            field_values[key] = raw_val
-        else:
-            field_values[key] = raw_val
+    input_errors = _apply_submitted_table_columns(fields)
+    field_values, parse_errors = _parse_submitted_field_values(fields)
+    input_errors.extend(parse_errors)
 
     if input_errors:
         return '\n'.join(input_errors), 400
 
     # 重新计算表格中的计算列（服务端二次确认）
-    for field in fields:
-        if field['field_type'] == 'table':
-            rows_data = field_values.get(field['key'], [])
-            if not isinstance(rows_data, list):
-                rows_data = []
-            columns = field.get('columns', [])
-            for row in rows_data:
-                for col in columns:
-                    if col.get('field_type') == 'calculated' and col.get('formula'):
-                        try:
-                            ctx = {}
-                            for c in columns:
-                                ck = c['key']
-                                raw = row.get(ck, '0')
-                                try:
-                                    ctx[ck] = float(raw)
-                                except (ValueError, TypeError):
-                                    ctx[ck] = 0
-                            result = field_eval.safe_eval(col['formula'], ctx)
-                            decimals = col.get('decimal_places', 2)
-                            row[col['key']] = field_eval.format_number(result, decimals)
-                        except field_eval.FormulaError:
-                            row[col['key']] = '?'
+    _recalculate_table_fields(fields, field_values)
 
     calc_errors = _recalculate_scalar_fields(fields, field_values)
     if calc_errors:
@@ -980,7 +1068,7 @@ def generate():
         from docx import Document
         doc = Document(template_path)
 
-        ordered_fields = field_eval.sort_fields_by_dependency(fields)
+        ordered_fields = _docx_write_order(fields)
 
         generation_errors = []
         for field in ordered_fields:
@@ -1021,8 +1109,7 @@ def generate():
     pdf_url = ''
     if request.form.get('generate_pdf') == '1':
         try:
-            pdf_base = os.path.splitext(output_name)[0]
-            pdf_path = os.path.join(OUTPUT_FOLDER, f'{pdf_base}.pdf')
+            pdf_path = os.path.splitext(output_path)[0] + '.pdf'
             pdf_exporter.convert_docx_to_pdf(output_path, pdf_path)
             if contract_id:
                 pdf_url = url_for('contract_download_pdf', contract_id=contract_id)
@@ -1058,74 +1145,28 @@ def generate_batch():
     except (FileNotFoundError, json.JSONDecodeError):
         return '会话已过期，请重新选择模板', 400
 
-    tpl_name = data.get('template_name', '')
-    tpl_filename = data.get('template_filename', '')
-    if not tpl_filename:
+    tpl_path = _template_path_from_session(data)
+    if not tpl_path:
         return '找不到模板信息', 400
 
-    tpl_path = os.path.join(template_def.TEMPLATES_DIR, tpl_filename)
     try:
         tpl = template_def.TemplateDef.load(tpl_path)
     except Exception:
         return '加载模板失败', 500
 
+    tpl_name = data.get('template_name', '') or tpl.name
     fields = tpl.data.get('fields', [])
 
-    # Parse field values (same as /generate)
-    field_values = {}
-    raw_table_by_fid = {}
-    raw_cols_by_fid = {}
-    for field in fields:
-        fid = field['id']
-        ftype = field.get('field_type', 'text')
-        key = field['key']
-        form_key = f'field_{fid}'
-        if ftype == 'table':
-            raw_json = request.form.get(form_key, '[]')
-            try:
-                rows = json.loads(raw_json.strip() or '[]')
-            except json.JSONDecodeError:
-                rows = []
-            raw_table_by_fid[fid] = rows
-            col_form_key = f'table_cols_{fid}'
-            try:
-                raw_cols_by_fid[fid] = json.loads(request.form.get(col_form_key, '[]'))
-            except json.JSONDecodeError:
-                raw_cols_by_fid[fid] = []
-        else:
-            field_values[key] = request.form.get(form_key, '').strip()
+    input_errors = _apply_submitted_table_columns(fields)
+    field_values, parse_errors = _parse_submitted_field_values(fields)
+    input_errors.extend(parse_errors)
+    if input_errors:
+        return '\n'.join(input_errors), 400
 
-    # Recalculate table columns
-    for field in fields:
-        fid = field['id']
-        if field.get('field_type') != 'table':
-            continue
-        columns = raw_cols_by_fid.get(fid, field.get('columns', []))
-        rows = raw_table_by_fid.get(fid, [])
-        for col in columns:
-            if col.get('field_type') != 'calculated' or not col.get('formula'):
-                continue
-            formula = col['formula']
-            col_key = col.get('key', '')
-            for row in rows:
-                context = {}
-                for c2 in columns:
-                    if c2.get('field_type') == 'calculated':
-                        continue
-                    val = row.get(c2.get('key', ''), '')
-                    try:
-                        context[c2['key']] = float(val)
-                    except (ValueError, TypeError):
-                        context[c2['key']] = 0
-                try:
-                    result = field_eval.safe_eval(formula, context)
-                    row[col_key] = field_eval.format_number(result, 2)
-                except Exception:
-                    row[col_key] = 0
-        field_values[field['key']] = rows
-
-    # Recalculate scalar calculated fields
-    _recalculate_scalar_fields(fields, field_values)
+    _recalculate_table_fields(fields, field_values)
+    calc_errors = _recalculate_scalar_fields(fields, field_values)
+    if calc_errors:
+        return '\n'.join(calc_errors), 400
 
     # Batch counterparties
     counterparties_text = request.form.get('batch_counterparties', '').strip()
@@ -1133,51 +1174,46 @@ def generate_batch():
     if not counterparties:
         return '请至少输入一个对方单位', 400
 
-    batch_field_key = request.form.get('batch_field_key', '').strip()
-    if not batch_field_key:
-        for f in fields:
-            lbl = (f.get('label', '') + f.get('key', ''))
-            if any(kw in lbl for kw in ['乙方', '对方', '供应商', 'counterparty', '卖方']):
-                batch_field_key = f['key']
-                break
-    if not batch_field_key:
+    batch_field_keys = _counterparty_batch_keys(fields, request.form.get('batch_field_key', '').strip())
+    if not batch_field_keys:
         return '未能识别对方单位字段，请在"字段变量名"中手动指定', 400
+
+    source_docx = tpl.data.get('source_docx', '')
+    template_path = os.path.join(UPLOAD_FOLDER, source_docx) if source_docx else ''
+    if source_docx and not os.path.exists(template_path):
+        return '找不到模板源文件，文件可能已被清理', 404
+
+    ordered_fields = _docx_write_order(fields)
 
     zip_path = os.path.join(OUTPUT_FOLDER, f'{sid}_batch.zip')
     gen_errors = []
     with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
         for idx, counterparty in enumerate(counterparties):
             batch_values = dict(field_values)
-            batch_values[batch_field_key] = counterparty
+            for batch_field_key in batch_field_keys:
+                batch_values[batch_field_key] = counterparty
 
-            suffix = re.sub(r'[^\w一-鿿]', '_', counterparty)[:30]
+            suffix = _safe_filename_part(counterparty, f'contract_{idx + 1}')[:30]
             out_path = os.path.join(OUTPUT_FOLDER, f'{sid}_batch_{idx}_{suffix}.docx')
 
-            source_docx = tpl.data.get('source_docx', '')
             if source_docx:
-                template_path = os.path.join(UPLOAD_FOLDER, source_docx)
-                if os.path.exists(template_path):
-                    from docx import Document
-                    doc = Document(template_path)
-                    ordered_fields = field_eval.sort_fields_by_dependency(fields)
-                    for field in ordered_fields:
-                        ftype = field['field_type']
-                        key = field['key']
-                        location = field.get('location', {})
-                        if ftype == 'table':
-                            try:
-                                docx_builder.apply_table_field(doc, field, batch_values.get(key, []))
-                            except Exception as e:
-                                gen_errors.append(f'{counterparty}: {field.get("label", key)} 写入失败: {e}')
-                        else:
-                            try:
-                                docx_builder.apply_text_field(doc, location, batch_values.get(key, ''), field.get('label', ''), key)
-                            except Exception as e:
-                                gen_errors.append(f'{counterparty}: {field.get("label", key)} 写入失败: {e}')
-                    doc.save(out_path)
-                else:
-                    batch_output_name = f'{counterparty}_合同.docx'
-                    docx_builder.generate_from_scratch(tpl.data, batch_values, out_path)
+                from docx import Document
+                doc = Document(template_path)
+                for field in ordered_fields:
+                    ftype = field['field_type']
+                    key = field['key']
+                    location = field.get('location', {})
+                    if ftype == 'table':
+                        try:
+                            docx_builder.apply_table_field(doc, field, batch_values.get(key, []))
+                        except Exception as e:
+                            gen_errors.append(f'{counterparty}: {field.get("label", key)} 写入失败: {e}')
+                    else:
+                        try:
+                            docx_builder.apply_text_field(doc, location, batch_values.get(key, ''), field.get('label', ''), key)
+                        except Exception as e:
+                            gen_errors.append(f'{counterparty}: {field.get("label", key)} 写入失败: {e}')
+                doc.save(out_path)
             else:
                 docx_builder.generate_from_scratch(tpl.data, batch_values, out_path)
 
@@ -1187,7 +1223,7 @@ def generate_batch():
             except Exception as e:
                 gen_errors.append(f'{counterparty}: 台账入账失败 - {e}')
 
-            zf.write(out_path, f'{counterparty}_合同.docx')
+            zf.write(out_path, f'{_safe_filename_part(counterparty, f"contract_{idx + 1}")}_合同.docx')
 
     download_name = f'{tpl_name}_批量合同_{len(counterparties)}份.zip' if tpl_name else f'批量合同_{len(counterparties)}份.zip'
     response = send_file(
@@ -1313,6 +1349,17 @@ def _has_payment_content(row):
     ])
 
 
+def _can_bulk_confirm_payment(plan):
+    if (plan.get('confidence') or 'low') == 'low':
+        return False
+    if plan.get('due_amount') is None and plan.get('ratio') is None:
+        return False
+    trigger_event = str(plan.get('trigger_event') or '').strip()
+    if not plan.get('due_date') and trigger_event in ('', '其他'):
+        return False
+    return True
+
+
 @app.route('/contracts/<int:contract_id>/payments/save', methods=['POST'])
 def payment_plans_save(contract_id):
     if not ledger_store.get_contract(contract_id):
@@ -1342,7 +1389,8 @@ def payment_plans_save(contract_id):
 def payment_plans_confirm_all(contract_id):
     plans = ledger_store.list_payment_plans(contract_id=contract_id, confirm_status='pending')
     for plan in plans:
-        ledger_store.update_payment_plan(plan['id'], {'confirm_status': 'confirmed'})
+        if _can_bulk_confirm_payment(plan):
+            ledger_store.update_payment_plan(plan['id'], {'confirm_status': 'confirmed'})
     return redirect(url_for('contract_detail', contract_id=contract_id))
 
 

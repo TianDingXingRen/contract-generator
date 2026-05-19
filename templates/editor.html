@@ -570,6 +570,7 @@
             resolved = resolved.replace(re, parseFloat(val) || 0);
         }
         try {
+            if (/[^0-9+\-*/().,\s]/.test(resolved)) return 0;
             return Function('"use strict"; return (' + resolved + ')')();
         } catch(e) { return 0; }
     }

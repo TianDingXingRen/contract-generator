@@ -8,3 +8,8 @@ uploads/
 output/
 *.db
 *.spec
+cookies.txt
+headers.txt
+resp_headers.txt
+save_headers.txt
+data/

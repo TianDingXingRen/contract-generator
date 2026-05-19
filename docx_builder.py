@@ -6,6 +6,7 @@
 """
 
 from copy import deepcopy
+import re
 from docx import Document
 from docx.oxml.ns import qn
 from docx.shared import Pt, Inches, Cm
@@ -101,10 +102,20 @@ def _apply_to_table_cell(doc, location, value):
 
 
 def _set_cell_text(cell, value):
-    """清空单元格并设置文本"""
-    for p in cell.paragraphs:
-        p.clear()
-    cell.paragraphs[0].add_run(str(value))
+    """设置单元格文本，尽量保留第一个 run 的样式。"""
+    t_elems = [
+        t
+        for paragraph in cell.paragraphs
+        for t in paragraph._p.iter(qn('w:t'))
+    ]
+    if t_elems:
+        t_elems[0].text = str(value)
+        for t in t_elems[1:]:
+            t.text = ''
+        return
+
+    if cell.paragraphs:
+        cell.paragraphs[0].add_run(str(value))
 
 
 def _cell_has_marker(cell):
@@ -191,7 +202,8 @@ def apply_table_field(doc, field_def, rows_data):
                 continue
             if template_cell_has_marker[ci]:
                 cell = row.cells[ci]
-                _set_cell_text(cell, str(row_data.get(col_key, '')))
+                if not _replace_first_marker_in_cell(cell, str(row_data.get(col_key, ''))):
+                    _set_cell_text(cell, str(row_data.get(col_key, '')))
             elif _is_index_column(col, ci):
                 _set_cell_text(row.cells[ci], str(i + 1))
             elif str(row_data.get(col_key, '')).strip() and not _get_cell_text(row.cells[ci]).strip():
@@ -235,37 +247,57 @@ def _find_para_by_index(body, index):
 
 
 def _replace_in_para(para_elem, old_text, new_text):
-    """在段落中替换文本"""
-    t_elems = list(para_elem.iter(qn('w:t')))
-    if not t_elems:
-        return
-
-    full = ''.join(t.text or '' for t in t_elems)
-    if old_text not in full:
-        return
-
-    new_full = full.replace(old_text, str(new_text), 1)
-    t_elems[0].text = new_full
-    for t in t_elems[1:]:
-        t.text = ''
+    """在段落中替换文本，保留未命中 run 的原始样式。"""
+    return _replace_in_text_elements(list(para_elem.iter(qn('w:t'))), old_text, new_text)
 
 
 def _try_replace_in_para_xml(para_elem, old_text, new_text):
     """尝试在段落中替换，返回是否成功"""
     elem = getattr(para_elem, '_p', para_elem)
-    t_elems = list(elem.iter(qn('w:t')))
+    return _replace_in_text_elements(list(elem.iter(qn('w:t'))), old_text, new_text)
+
+
+def _replace_in_text_elements(t_elems, old_text, new_text):
+    """Replace across w:t nodes while preserving surrounding run formatting."""
     if not t_elems:
         return False
 
     full = ''.join(t.text or '' for t in t_elems)
-    if old_text not in full:
+    start = full.find(old_text or '')
+    if start < 0 or not old_text:
         return False
+    end = start + len(old_text)
 
-    new_full = full.replace(old_text, str(new_text), 1)
-    t_elems[0].text = new_full
-    for t in t_elems[1:]:
-        t.text = ''
+    cursor = 0
+    inserted = False
+    for t in t_elems:
+        text = t.text or ''
+        elem_start = cursor
+        elem_end = cursor + len(text)
+        cursor = elem_end
+
+        if elem_end <= start or elem_start >= end:
+            continue
+
+        before = text[:max(0, start - elem_start)] if elem_start <= start < elem_end else ''
+        after = text[max(0, end - elem_start):] if elem_start < end <= elem_end else ''
+
+        if not inserted:
+            t.text = before + str(new_text) + after
+            inserted = True
+        else:
+            t.text = after
     return True
+
+
+def _replace_first_marker_in_cell(cell, value):
+    for para in cell.paragraphs:
+        elem = para._p
+        text = _get_para_text(elem)
+        marker = re.search(r'\{\{?(.+?)\}\}?', text)
+        if marker and _replace_in_para(elem, marker.group(0), value):
+            return True
+    return False
 
 
 def get_para_count(doc):

@@ -1,15 +1,29 @@
 """Full end-to-end test: load template, apply all fields, verify output"""
-import os, sys, json
+import glob, os, sys, json
 sys.path.insert(0, os.path.dirname(__file__))
 import docx_builder
 import field_eval
 from docx import Document
 from docx.oxml.ns import qn
 
+if __name__ != '__main__':
+    import unittest
+    raise unittest.SkipTest('test_e2e.py 是脚本式集成测试，请用 python test_e2e.py 直接运行')
+
 BASE = os.path.dirname(__file__)
 
 # 1. Load template
-tpl_path = os.path.join(BASE, 'templates', '订货.contract-template')
+template_candidates = [
+    os.path.join(BASE, 'templates', 'Template1_Test.contract-template'),
+    os.path.join(BASE, 'templates', '订货.contract-template'),
+]
+tpl_path = next((p for p in template_candidates if os.path.exists(p)), None)
+if tpl_path is None:
+    available = sorted(glob.glob(os.path.join(BASE, 'templates', '*.contract-template')))
+    if not available:
+        print('No contract template found.')
+        sys.exit(1)
+    tpl_path = available[0]
 with open(tpl_path, 'r', encoding='utf-8') as f:
     tpl = json.load(f)
 
@@ -18,8 +32,8 @@ fields = tpl['fields']
 
 # 2. Simulate field values (user input)
 field_values = {}
-for f in fields:
-    fid = f['id']
+for idx, f in enumerate(fields):
+    fid = f.get('id', idx)
     key = f['key']
     if f['field_type'] == 'table':
         # Simulate one row of table data
@@ -50,7 +64,7 @@ for field in ordered_fields:
     ftype = field['field_type']
     key = field['key']
     location = field.get('location', {})
-    print(f"  [{field['id']}] {key} ({ftype}) loc={location}")
+    print(f"  [{field.get('id', '?')}] {key} ({ftype}) loc={location}")
 
     if ftype == 'table':
         try:

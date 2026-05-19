@@ -49,6 +49,17 @@
             <progress class="progress progress-success w-full mt-2"
                       value="{{ payment_stats.total_paid }}" max="{{ payment_stats.total_due }}"></progress>
             {% endif %}
+            {% if payment_stats.pending_count > 0 %}
+            <div class="mt-3 pt-3 border-t border-base-200 text-xs text-base-content/60">
+                <div class="flex justify-between">
+                    <span>待确认付款</span>
+                    <span class="font-semibold tabular-nums">{{ payment_stats.pending_count }} 笔 / {{ '%.2f'|format(payment_stats.pending_amount) }}</span>
+                </div>
+                {% if payment_stats.pending_missing_date > 0 %}
+                <div class="text-warning mt-1">其中 {{ payment_stats.pending_missing_date }} 笔缺少预计付款日</div>
+                {% endif %}
+            </div>
+            {% endif %}
         </div>
     </div>
 

@@ -321,10 +321,24 @@ def get_payment_stats():
         paid = conn.execute(
             'SELECT COALESCE(SUM(paid_amount),0) FROM payment_plans WHERE confirm_status = \'confirmed\''
         ).fetchone()[0]
+        pending = conn.execute(
+            """SELECT COUNT(*), COALESCE(SUM(due_amount),0)
+               FROM payment_plans
+               WHERE confirm_status = 'pending'"""
+        ).fetchone()
+        pending_missing_date = conn.execute(
+            """SELECT COUNT(*)
+               FROM payment_plans
+               WHERE confirm_status = 'pending'
+                 AND COALESCE(due_date, '') = ''"""
+        ).fetchone()[0]
     return {
         'total_due': due or 0,
         'total_paid': paid or 0,
         'total_unpaid': ((due or 0) - (paid or 0)),
+        'pending_count': pending[0] or 0,
+        'pending_amount': pending[1] or 0,
+        'pending_missing_date': pending_missing_date or 0,
     }
 
 
