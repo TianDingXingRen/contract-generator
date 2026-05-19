@@ -3,7 +3,7 @@
 import json
 import os
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -150,9 +150,11 @@ def list_contracts(q='', status=''):
     if q:
         like = f'%{q}%'
         clauses.append(
-            '(c.contract_no LIKE ? OR c.title LIKE ? OR c.counterparty LIKE ? OR c.owner LIKE ?)'
+            '(c.contract_no LIKE ? OR c.title LIKE ? OR c.counterparty LIKE ? '
+            'OR c.owner LIKE ? OR c.values_json LIKE ? '
+            'OR p.condition_text LIKE ? OR p.source_text LIKE ? OR p.phase_name LIKE ?)'
         )
-        params.extend([like, like, like, like])
+        params.extend([like] * 8)
     if status:
         clauses.append('c.status = ?')
         params.append(status)
@@ -289,4 +291,82 @@ def next_month_payment_plans(start_date, end_date):
     """
     with get_conn() as conn:
         rows = conn.execute(sql, (start_date, end_date)).fetchall()
+    return [row_to_dict(r) for r in rows]
+
+
+def get_contract_stats():
+    """合约统计：总数、各状态数、金额合计"""
+    with get_conn() as conn:
+        total = conn.execute('SELECT COUNT(*) FROM contracts').fetchone()[0]
+        status_rows = conn.execute(
+            'SELECT status, COUNT(*), COALESCE(SUM(amount),0) FROM contracts GROUP BY status'
+        ).fetchall()
+        total_amount = conn.execute(
+            'SELECT COALESCE(SUM(amount),0) FROM contracts'
+        ).fetchone()[0]
+    by_status = {row[0]: {'count': row[1], 'amount': row[2]} for row in status_rows}
+    return {
+        'total': total,
+        'by_status': by_status,
+        'total_amount': total_amount or 0,
+    }
+
+
+def get_payment_stats():
+    """付款统计：应付/已付/未付金额"""
+    with get_conn() as conn:
+        due = conn.execute(
+            'SELECT COALESCE(SUM(due_amount),0) FROM payment_plans WHERE confirm_status = \'confirmed\''
+        ).fetchone()[0]
+        paid = conn.execute(
+            'SELECT COALESCE(SUM(paid_amount),0) FROM payment_plans WHERE confirm_status = \'confirmed\''
+        ).fetchone()[0]
+    return {
+        'total_due': due or 0,
+        'total_paid': paid or 0,
+        'total_unpaid': ((due or 0) - (paid or 0)),
+    }
+
+
+def get_monthly_payments(year, month):
+    """指定月份应付款统计：笔数和金额"""
+    ym = f'{year}-{month:02d}'
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT COUNT(*), COALESCE(SUM(p.due_amount - COALESCE(p.paid_amount,0)),0)
+               FROM payment_plans p
+               WHERE p.confirm_status = 'confirmed'
+                 AND p.payment_status != 'paid'
+                 AND p.due_date LIKE ?""",
+            (ym + '%',)
+        ).fetchone()
+    return {'count': row[0], 'amount': row[1] or 0}
+
+
+def get_due_soon_payments(days=7):
+    """N 天内到期、已确认、未付清的付款计划"""
+    today = date.today()
+    end = today + timedelta(days=days)
+    sql = """
+        SELECT p.*, c.contract_no, c.title AS contract_title,
+               c.counterparty, c.owner
+        FROM payment_plans p
+        JOIN contracts c ON c.id = p.contract_id
+        WHERE p.confirm_status = 'confirmed'
+          AND p.payment_status != 'paid'
+          AND p.due_date >= ? AND p.due_date <= ?
+        ORDER BY p.due_date
+    """
+    with get_conn() as conn:
+        rows = conn.execute(sql, (
+            today.strftime('%Y-%m-%d'), end.strftime('%Y-%m-%d'))).fetchall()
+    return [row_to_dict(r) for r in rows]
+
+
+def get_recent_contracts(limit=5):
+    """最近 N 的合同"""
+    with get_conn() as conn:
+        rows = conn.execute(
+            'SELECT * FROM contracts ORDER BY created_at DESC LIMIT ?', (limit,)
+        ).fetchall()
     return [row_to_dict(r) for r in rows]

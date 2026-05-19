@@ -21,6 +21,7 @@ import field_eval
 import ledger_store
 import payment_extractor
 import xlsx_exporter
+import pdf_exporter
 
 
 def _runtime_base_dir():
@@ -302,9 +303,32 @@ def _detect_markers(docx_path):
 
 @app.route('/')
 def index():
-    templates = template_def.list_templates()
-    recent = templates[:5] if templates else []
-    return render_template('index.html', template_count=len(templates), recent_templates=recent)
+    from datetime import date
+    today = date.today()
+    contract_stats = ledger_store.get_contract_stats()
+    payment_stats = ledger_store.get_payment_stats()
+    this_month = ledger_store.get_monthly_payments(today.year, today.month)
+    next_month_val = today.month + 1
+    next_year = today.year if next_month_val <= 12 else today.year + 1
+    next_month_val = next_month_val if next_month_val <= 12 else 1
+    next_month = ledger_store.get_monthly_payments(next_year, next_month_val)
+    due_soon = ledger_store.get_due_soon_payments(days=7)
+    recent_contracts = ledger_store.get_recent_contracts(5)
+    recent_templates = template_def.list_templates()[:5]
+
+    status_labels = {'draft': '草稿', 'signed': '已签订', 'active': '执行中',
+                     'completed': '已完成', 'void': '已作废'}
+
+    return render_template('index.html',
+        contract_stats=contract_stats,
+        payment_stats=payment_stats,
+        this_month=this_month,
+        next_month=next_month,
+        due_soon=due_soon,
+        recent_contracts=recent_contracts,
+        recent_templates=recent_templates,
+        status_labels=status_labels,
+        today=today)
 
 
 @app.route('/create-template')
@@ -551,6 +575,26 @@ def template_editor(name):
 def template_delete(filename):
     """删除模板"""
     template_def.delete_template(os.path.basename(filename))
+    return redirect(url_for('list_templates'))
+
+
+@app.route('/template/<name>/versions')
+def template_versions(name):
+    """模板版本历史"""
+    template_name = name.replace('.contract-template', '')
+    versions = template_def.list_versions(template_name)
+    return render_template('versions.html',
+        template_name=template_name, versions=versions)
+
+
+@app.route('/template/<name>/versions/<version_filename>/restore', methods=['POST'])
+def template_version_restore(name, version_filename):
+    """恢复模板历史版本"""
+    template_name = name.replace('.contract-template', '')
+    try:
+        template_def.restore_version(template_name, version_filename)
+    except FileNotFoundError as e:
+        return str(e), 404
     return redirect(url_for('list_templates'))
 
 
@@ -973,6 +1017,20 @@ def generate():
         print(f'[台账错误] 合同已生成，但保存台账失败: {e}')
         traceback.print_exc()
 
+    # PDF export (if requested)
+    pdf_url = ''
+    if request.form.get('generate_pdf') == '1':
+        try:
+            pdf_base = os.path.splitext(output_name)[0]
+            pdf_path = os.path.join(OUTPUT_FOLDER, f'{pdf_base}.pdf')
+            pdf_exporter.convert_docx_to_pdf(output_path, pdf_path)
+            if contract_id:
+                pdf_url = url_for('contract_download_pdf', contract_id=contract_id)
+            else:
+                pdf_url = url_for('static', filename=f'../output/{os.path.basename(pdf_path)}')
+        except Exception as e:
+            print(f'[PDF 导出失败] {e}')
+
     response = send_file(
         output_path,
         as_attachment=True,
@@ -982,6 +1040,164 @@ def generate():
     if contract_id:
         response.headers['X-Contract-Id'] = str(contract_id)
         response.headers['X-Contract-Detail-Url'] = url_for('contract_detail', contract_id=contract_id)
+    if pdf_url:
+        response.headers['X-PDF-Url'] = pdf_url
+    return response
+
+
+@app.route('/generate-batch', methods=['POST'])
+def generate_batch():
+    """批量生成：同一模板 + 多个对方单位 → zip 下载"""
+    import zipfile
+    sid = session.get('sid')
+    if not sid:
+        return '会话已过期，请重新选择模板', 400
+
+    try:
+        data = load_session_data(sid)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return '会话已过期，请重新选择模板', 400
+
+    tpl_name = data.get('template_name', '')
+    tpl_filename = data.get('template_filename', '')
+    if not tpl_filename:
+        return '找不到模板信息', 400
+
+    tpl_path = os.path.join(template_def.TEMPLATES_DIR, tpl_filename)
+    try:
+        tpl = template_def.TemplateDef.load(tpl_path)
+    except Exception:
+        return '加载模板失败', 500
+
+    fields = tpl.data.get('fields', [])
+
+    # Parse field values (same as /generate)
+    field_values = {}
+    raw_table_by_fid = {}
+    raw_cols_by_fid = {}
+    for field in fields:
+        fid = field['id']
+        ftype = field.get('field_type', 'text')
+        key = field['key']
+        form_key = f'field_{fid}'
+        if ftype == 'table':
+            raw_json = request.form.get(form_key, '[]')
+            try:
+                rows = json.loads(raw_json.strip() or '[]')
+            except json.JSONDecodeError:
+                rows = []
+            raw_table_by_fid[fid] = rows
+            col_form_key = f'table_cols_{fid}'
+            try:
+                raw_cols_by_fid[fid] = json.loads(request.form.get(col_form_key, '[]'))
+            except json.JSONDecodeError:
+                raw_cols_by_fid[fid] = []
+        else:
+            field_values[key] = request.form.get(form_key, '').strip()
+
+    # Recalculate table columns
+    for field in fields:
+        fid = field['id']
+        if field.get('field_type') != 'table':
+            continue
+        columns = raw_cols_by_fid.get(fid, field.get('columns', []))
+        rows = raw_table_by_fid.get(fid, [])
+        for col in columns:
+            if col.get('field_type') != 'calculated' or not col.get('formula'):
+                continue
+            formula = col['formula']
+            col_key = col.get('key', '')
+            for row in rows:
+                context = {}
+                for c2 in columns:
+                    if c2.get('field_type') == 'calculated':
+                        continue
+                    val = row.get(c2.get('key', ''), '')
+                    try:
+                        context[c2['key']] = float(val)
+                    except (ValueError, TypeError):
+                        context[c2['key']] = 0
+                try:
+                    result = field_eval.safe_eval(formula, context)
+                    row[col_key] = field_eval.format_number(result, 2)
+                except Exception:
+                    row[col_key] = 0
+        field_values[field['key']] = rows
+
+    # Recalculate scalar calculated fields
+    _recalculate_scalar_fields(fields, field_values)
+
+    # Batch counterparties
+    counterparties_text = request.form.get('batch_counterparties', '').strip()
+    counterparties = [c.strip() for c in counterparties_text.split('\n') if c.strip()]
+    if not counterparties:
+        return '请至少输入一个对方单位', 400
+
+    batch_field_key = request.form.get('batch_field_key', '').strip()
+    if not batch_field_key:
+        for f in fields:
+            lbl = (f.get('label', '') + f.get('key', ''))
+            if any(kw in lbl for kw in ['乙方', '对方', '供应商', 'counterparty', '卖方']):
+                batch_field_key = f['key']
+                break
+    if not batch_field_key:
+        return '未能识别对方单位字段，请在"字段变量名"中手动指定', 400
+
+    zip_path = os.path.join(OUTPUT_FOLDER, f'{sid}_batch.zip')
+    gen_errors = []
+    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+        for idx, counterparty in enumerate(counterparties):
+            batch_values = dict(field_values)
+            batch_values[batch_field_key] = counterparty
+
+            suffix = re.sub(r'[^\w一-鿿]', '_', counterparty)[:30]
+            out_path = os.path.join(OUTPUT_FOLDER, f'{sid}_batch_{idx}_{suffix}.docx')
+
+            source_docx = tpl.data.get('source_docx', '')
+            if source_docx:
+                template_path = os.path.join(UPLOAD_FOLDER, source_docx)
+                if os.path.exists(template_path):
+                    from docx import Document
+                    doc = Document(template_path)
+                    ordered_fields = field_eval.sort_fields_by_dependency(fields)
+                    for field in ordered_fields:
+                        ftype = field['field_type']
+                        key = field['key']
+                        location = field.get('location', {})
+                        if ftype == 'table':
+                            try:
+                                docx_builder.apply_table_field(doc, field, batch_values.get(key, []))
+                            except Exception as e:
+                                gen_errors.append(f'{counterparty}: {field.get("label", key)} 写入失败: {e}')
+                        else:
+                            try:
+                                docx_builder.apply_text_field(doc, location, batch_values.get(key, ''), field.get('label', ''), key)
+                            except Exception as e:
+                                gen_errors.append(f'{counterparty}: {field.get("label", key)} 写入失败: {e}')
+                    doc.save(out_path)
+                else:
+                    batch_output_name = f'{counterparty}_合同.docx'
+                    docx_builder.generate_from_scratch(tpl.data, batch_values, out_path)
+            else:
+                docx_builder.generate_from_scratch(tpl.data, batch_values, out_path)
+
+            # Ledger record
+            try:
+                _create_ledger_record(tpl, fields, batch_values, out_path)
+            except Exception as e:
+                gen_errors.append(f'{counterparty}: 台账入账失败 - {e}')
+
+            zf.write(out_path, f'{counterparty}_合同.docx')
+
+    download_name = f'{tpl_name}_批量合同_{len(counterparties)}份.zip' if tpl_name else f'批量合同_{len(counterparties)}份.zip'
+    response = send_file(
+        zip_path,
+        as_attachment=True,
+        download_name=download_name,
+        mimetype='application/zip',
+    )
+    if gen_errors:
+        response.headers['X-Generation-Errors'] = '; '.join(gen_errors[:5])
     return response
 
 
@@ -1025,6 +1241,28 @@ def contract_download(contract_id):
         as_attachment=True,
         download_name=f'{base}.docx',
         mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    )
+
+
+@app.route('/contracts/<int:contract_id>/download-pdf')
+def contract_download_pdf(contract_id):
+    contract = ledger_store.get_contract(contract_id)
+    if not contract:
+        return '合同记录不存在', 404
+    docx_path = contract.get('docx_path') or ''
+    if not docx_path or not os.path.exists(docx_path):
+        return '合同文件不存在，可能已被移动或删除', 404
+    base = contract.get('contract_no') or f'contract_{contract_id}'
+    pdf_path = os.path.join(OUTPUT_FOLDER, f'{base}.pdf')
+    try:
+        pdf_exporter.convert_docx_to_pdf(docx_path, pdf_path)
+    except Exception as e:
+        return f'PDF 导出失败：{e}', 500
+    return send_file(
+        pdf_path,
+        as_attachment=True,
+        download_name=f'{base}.pdf',
+        mimetype='application/pdf',
     )
 
 
@@ -1106,6 +1344,34 @@ def payment_plans_confirm_all(contract_id):
     for plan in plans:
         ledger_store.update_payment_plan(plan['id'], {'confirm_status': 'confirmed'})
     return redirect(url_for('contract_detail', contract_id=contract_id))
+
+
+@app.route('/api/payments/due-soon')
+def api_payments_due_soon():
+    """返回 N 天内到期的付款计划"""
+    days = request.args.get('days', 7, type=int)
+    payments = ledger_store.get_due_soon_payments(days=days)
+    count = len(payments)
+    total = sum(
+        (p.get('due_amount') or 0) - (p.get('paid_amount') or 0)
+        for p in payments
+    )
+    return jsonify({
+        'count': count,
+        'total_amount': round(total, 2),
+        'payments': [{
+            'id': p['id'],
+            'contract_id': p['contract_id'],
+            'contract_no': p.get('contract_no', ''),
+            'contract_title': p.get('contract_title', ''),
+            'phase_name': p.get('phase_name', ''),
+            'due_date': p.get('due_date', ''),
+            'due_amount': p.get('due_amount', 0),
+            'paid_amount': p.get('paid_amount', 0),
+            'counterparty': p.get('counterparty', ''),
+            'owner': p.get('owner', ''),
+        } for p in payments],
+    })
 
 
 @app.route('/payment-plans')

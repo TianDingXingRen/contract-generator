@@ -1,95 +1,102 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>合同台账 - 合同管理工具</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-</head>
-<body>
-    <div class="header">
-        <div class="header-inner">
-            <div style="font-size:28px; line-height:1;">&#128450;</div>
-            <div>
-                <h1>合同台账</h1>
-                <div class="subtitle">查看已生成合同，维护状态和付款计划</div>
-            </div>
-        </div>
+{% extends "base.html" %}
+{% block title %}合同台账 - 合同管理工具{% endblock %}
+{% block content %}
+
+<div class="flex items-center justify-between mb-6">
+    <div>
+        <h2 class="text-2xl font-bold">合同台账</h2>
+        <p class="text-base-content/50 text-sm mt-1">查看已生成合同，维护状态和付款计划</p>
     </div>
+    <div class="flex gap-2">
+        <a href="{{ url_for('index') }}" class="btn btn-ghost btn-sm">首页</a>
+        <a href="{{ url_for('payment_plan_list') }}" class="btn btn-ghost btn-sm">付款计划</a>
+        <a href="{{ url_for('list_templates') }}" class="btn btn-primary btn-sm gap-1">
+            <i data-lucide="plus" class="w-4 h-4"></i> 生成合同
+        </a>
+    </div>
+</div>
 
-    <div class="container wide-container">
-        <div class="editor-header">
-            <div>
-                <h2>合同记录</h2>
-                <div class="file-name">共 {{ contracts|length }} 条</div>
-            </div>
-            <div class="editor-actions">
-                <a href="{{ url_for('index') }}" class="btn-back">首页</a>
-                <a href="{{ url_for('payment_plan_list') }}" class="btn-back">付款计划</a>
-                <a href="{{ url_for('list_templates') }}" class="btn-generate" style="text-decoration:none;">生成合同</a>
-            </div>
-        </div>
+<div class="card bg-base-100 shadow-sm">
+    <!-- Filter -->
+    <form class="flex items-center gap-3 p-4 border-b border-base-200 flex-wrap" method="get"
+          action="{{ url_for('contract_ledger') }}">
+        <input type="text" name="q" value="{{ q }}" class="input input-bordered input-sm flex-1 min-w-[200px]"
+               placeholder="合同编号、名称、对方单位、负责人、合同内容、付款条款...">
+        <select name="status" class="select select-bordered select-sm">
+            <option value="">全部状态</option>
+            {% for value, label in contract_status_labels.items() %}
+            <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-ghost btn-sm">查询</button>
+    </form>
 
-        <form class="filter-bar" method="get" action="{{ url_for('contract_ledger') }}">
-            <input type="text" name="q" value="{{ q }}" class="filter-input" placeholder="合同编号、名称、对方单位、负责人">
-            <select name="status" class="filter-select">
-                <option value="">全部状态</option>
-                {% for value, label in contract_status_labels.items() %}
-                <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ label }}</option>
-                {% endfor %}
-            </select>
-            <button type="submit" class="btn-sm btn-outline">查询</button>
-        </form>
-
-        <div class="data-table-wrap">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>合同编号</th>
-                        <th>合同名称</th>
-                        <th>对方单位</th>
-                        <th>金额</th>
-                        <th>签订日期</th>
-                        <th>负责人</th>
-                        <th>状态</th>
-                        <th>付款计划</th>
-                        <th>操作</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for c in contracts %}
-                    <tr>
-                        <td>{{ c.contract_no or '-' }}</td>
-                        <td>{{ c.title }}</td>
-                        <td>{{ c.counterparty or '-' }}</td>
-                        <td>{{ '%.2f'|format(c.amount) if c.amount is not none else '-' }}</td>
-                        <td>{{ c.sign_date or '-' }}</td>
-                        <td>{{ c.owner or '-' }}</td>
-                        <td><span class="status-pill status-{{ c.status }}">{{ contract_status_labels.get(c.status, c.status) }}</span></td>
-                        <td>
-                            <span class="mini-stat">总 {{ c.plan_count or 0 }}</span>
+    <!-- Table -->
+    <div class="overflow-x-auto">
+        <table class="table table-zebra table-sm">
+            <thead>
+                <tr>
+                    <th>合同编号</th>
+                    <th>合同名称</th>
+                    <th>对方单位</th>
+                    <th>金额</th>
+                    <th>签订日期</th>
+                    <th>负责人</th>
+                    <th>状态</th>
+                    <th>付款计划</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for c in contracts %}
+                <tr class="hover">
+                    <td class="text-xs">{{ c.contract_no or '-' }}</td>
+                    <td class="font-medium text-sm">{{ c.title }}</td>
+                    <td class="text-sm">{{ c.counterparty or '-' }}</td>
+                    <td class="text-sm tabular-nums">{{ '%.2f'|format(c.amount) if c.amount is not none else '-' }}</td>
+                    <td class="text-xs">{{ c.sign_date or '-' }}</td>
+                    <td class="text-sm">{{ c.owner or '-' }}</td>
+                    <td>
+                        <span class="status-pill badge
+                            {% if c.status == 'draft' %}badge-warning
+                            {% elif c.status == 'signed' or c.status == 'active' %}badge-success
+                            {% elif c.status == 'completed' %}badge-info
+                            {% elif c.status == 'void' %}badge-ghost
+                            {% else %}badge-ghost{% endif %} text-xs">
+                            {{ contract_status_labels.get(c.status, c.status) }}
+                        </span>
+                    </td>
+                    <td>
+                        <div class="flex gap-1 flex-wrap">
+                            <span class="mini-stat badge badge-ghost badge-xs">总 {{ c.plan_count or 0 }}</span>
                             {% if c.pending_count %}
-                            <span class="mini-stat warn">待确认 {{ c.pending_count }}</span>
+                            <span class="mini-stat badge badge-warning badge-xs">待确认 {{ c.pending_count }}</span>
                             {% endif %}
                             {% if c.payable_count %}
-                            <span class="mini-stat good">待付 {{ c.payable_count }}</span>
+                            <span class="mini-stat badge badge-success badge-xs">待付 {{ c.payable_count }}</span>
                             {% endif %}
-                        </td>
-                        <td class="table-actions">
-                            <a href="{{ url_for('contract_detail', contract_id=c.id) }}">查看</a>
+                        </div>
+                    </td>
+                    <td class="table-actions">
+                        <div class="flex gap-1">
+                            <a href="{{ url_for('contract_detail', contract_id=c.id) }}" class="btn btn-ghost btn-xs">查看</a>
                             {% if c.docx_path %}
-                            <a href="{{ url_for('contract_download', contract_id=c.id) }}">下载</a>
+                            <a href="{{ url_for('contract_download', contract_id=c.id) }}" class="btn btn-ghost btn-xs">下载</a>
                             {% endif %}
-                        </td>
-                    </tr>
-                    {% else %}
-                    <tr>
-                        <td colspan="9" class="empty-cell">还没有合同记录。生成一份合同后会自动进入台账。</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
+                        </div>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="9" class="text-center py-12 text-base-content/40">
+                        <i data-lucide="inbox" class="w-10 h-10 mx-auto mb-2 text-base-content/20"></i>
+                        还没有合同记录。生成一份合同后会自动进入台账。
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
     </div>
-</body>
-</html>
+</div>
+
+{% endblock %}

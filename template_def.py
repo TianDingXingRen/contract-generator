@@ -6,7 +6,9 @@
 import json
 import os
 import re
+import shutil
 import time
+from datetime import datetime
 
 TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates')
 
@@ -58,9 +60,10 @@ class TemplateDef:
         return obj
 
     def save(self, path=None):
-        """保存模板定义到文件"""
+        """保存模板定义到文件（自动备份旧版本）"""
         _ensure_dir()
         self._path = path or self._path or self._default_path()
+        _backup_before_save(self._path)
         with open(self._path, 'w', encoding='utf-8') as f:
             json.dump(self.data, f, ensure_ascii=False, indent=2)
         return self._path
@@ -169,3 +172,73 @@ def delete_template(filename):
         os.remove(path)
         return True
     return False
+
+
+VERSIONS_DIR = 'versions'
+
+
+def _versions_dir(template_name):
+    safe = re.sub(r'[^\w一-鿿.-]', '_', template_name)
+    return os.path.join(TEMPLATES_DIR, VERSIONS_DIR, safe)
+
+
+def _backup_before_save(path):
+    """如果文件已存在且有内容，备份到版本目录"""
+    if not os.path.exists(path):
+        return
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        name = os.path.basename(path).replace('.contract-template', '')
+        vdir = _versions_dir(name)
+        os.makedirs(vdir, exist_ok=True)
+        ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+        backup = os.path.join(vdir, f'{ts}.contract-template')
+        with open(backup, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def list_versions(template_name):
+    """列出模板的所有历史版本"""
+    vdir = _versions_dir(template_name)
+    if not os.path.isdir(vdir):
+        return []
+    versions = []
+    for fname in os.listdir(vdir):
+        if not fname.endswith('.contract-template'):
+            continue
+        fpath = os.path.join(vdir, fname)
+        stat = os.stat(fpath)
+        ts_str = fname.replace('.contract-template', '')
+        try:
+            ts = datetime.strptime(ts_str, '%Y%m%d_%H%M%S')
+            display = ts.strftime('%Y-%m-%d %H:%M:%S')
+        except ValueError:
+            display = ts_str
+        versions.append({
+            'filename': fname,
+            'display': display,
+            'size': stat.st_size,
+        })
+    versions.sort(key=lambda v: v['filename'], reverse=True)
+    return versions
+
+
+def restore_version(template_name, version_filename):
+    """恢复某个历史版本（当前版本也会被备份）"""
+    vdir = _versions_dir(template_name)
+    src = os.path.join(vdir, version_filename)
+    if not os.path.exists(src):
+        raise FileNotFoundError(f'版本文件不存在: {version_filename}')
+    main_path = os.path.join(TEMPLATES_DIR, f'{template_name}.contract-template')
+    if os.path.exists(main_path):
+        before_restore = os.path.join(vdir,
+            datetime.now().strftime('%Y%m%d_%H%M%S') + '_before_restore.contract-template')
+        try:
+            shutil.copy2(main_path, before_restore)
+        except Exception:
+            pass
+    shutil.copy2(src, main_path)
+    return main_path

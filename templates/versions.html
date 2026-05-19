@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}版本历史 - 合同管理工具{% endblock %}
+{% block content %}
+
+<div class="flex items-center justify-between mb-6">
+    <div>
+        <h2 class="text-2xl font-bold">版本历史</h2>
+        <p class="text-base-content/50 text-sm mt-1">{{ template_name }}</p>
+    </div>
+    <a href="{{ url_for('list_templates') }}" class="btn btn-ghost btn-sm">返回模板列表</a>
+</div>
+
+<div class="card bg-base-100 shadow-sm">
+    {% if versions %}
+    <div class="overflow-x-auto">
+        <table class="table table-zebra table-sm">
+            <thead>
+                <tr>
+                    <th>保存时间</th>
+                    <th>文件大小</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for v in versions %}
+                <tr>
+                    <td class="text-sm">{{ v.display }}</td>
+                    <td class="text-xs text-base-content/50">{{ '%.1f'|format(v.size / 1024) }} KB</td>
+                    <td>
+                        <form method="post"
+                              action="{{ url_for('template_version_restore', name=template_name, version_filename=v.filename) }}"
+                              onsubmit="return confirm('确定恢复到此版本？当前版本会被备份。')">
+                            <button type="submit" class="btn btn-ghost btn-xs text-warning">
+                                <i data-lucide="history" class="w-3 h-3"></i> 恢复此版本
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="card-body text-center py-12">
+        <i data-lucide="history" class="w-12 h-12 text-base-content/20 mx-auto mb-3"></i>
+        <p class="text-base-content/50">暂无历史版本</p>
+        <p class="text-xs text-base-content/30 mt-1">每次保存模板时会自动创建版本备份</p>
+    </div>
+    {% endif %}
+</div>
+
+{% endblock %}

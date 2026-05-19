@@ -1,80 +1,250 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>合同管理工具</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-</head>
-<body>
-    <div class="header">
-        <div class="header-inner">
-            <div style="font-size:28px; line-height:1;">&#128196;</div>
-            <div>
-                <h1>合同管理工具</h1>
-                <div class="subtitle">编制合同模板，快速生成合同文档</div>
+{% extends "base.html" %}
+{% block title %}合同管理工具 - 首页{% endblock %}
+{% block content %}
+
+<!-- Stats Row -->
+<div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 mb-6">
+    <div class="stats bg-base-100 shadow-sm rounded-box">
+        <div class="stat py-3 px-4">
+            <div class="stat-title text-xs">合同总数</div>
+            <div class="stat-value text-2xl">{{ contract_stats.total }}</div>
+        </div>
+    </div>
+    {% for status_key in ['draft','signed','active','completed','void'] %}
+    {% set s = contract_stats.by_status.get(status_key, {}) %}
+    <div class="stats bg-base-100 shadow-sm rounded-box">
+        <div class="stat py-3 px-4">
+            <div class="stat-title text-xs">{{ status_labels.get(status_key, status_key) }}</div>
+            <div class="stat-value text-2xl {{ 'text-warning' if status_key == 'draft' else 'text-success' if status_key in ('signed','active') else 'text-info' if status_key == 'completed' else '' }}">
+                {{ s.get('count', 0) }}
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+<!-- Payment Overview -->
+<div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+    <!-- Due/Paid/Unpaid -->
+    <div class="card bg-base-100 shadow-sm">
+        <div class="card-body p-5">
+            <h3 class="card-title text-sm mb-3">
+                <i data-lucide="banknote" class="w-4 h-4"></i> 付款概览
+            </h3>
+            <div class="space-y-2 text-sm">
+                <div class="flex justify-between">
+                    <span class="text-base-content/60">应付总额</span>
+                    <span class="font-semibold tabular-nums">{{ '%.2f'|format(payment_stats.total_due) }}</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-success/70">已付</span>
+                    <span class="font-semibold text-success tabular-nums">{{ '%.2f'|format(payment_stats.total_paid) }}</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-error/70">未付</span>
+                    <span class="font-semibold text-error tabular-nums">{{ '%.2f'|format(payment_stats.total_unpaid) }}</span>
+                </div>
+            </div>
+            {% if payment_stats.total_due > 0 %}
+            <progress class="progress progress-success w-full mt-2"
+                      value="{{ payment_stats.total_paid }}" max="{{ payment_stats.total_due }}"></progress>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- This Month -->
+    <div class="card bg-base-100 shadow-sm">
+        <div class="card-body p-5">
+            <h3 class="card-title text-sm mb-3">
+                <i data-lucide="calendar" class="w-4 h-4"></i> 本月应付款（{{ today.month }}月）
+            </h3>
+            <div class="stat-value text-2xl {{ 'text-error' if this_month.count > 0 else '' }}">{{ this_month.count }}</div>
+            <div class="text-sm text-base-content/60 mt-2">
+                合计 <span class="font-semibold tabular-nums">{{ '%.2f'|format(this_month.amount) }}</span> 元
             </div>
         </div>
     </div>
 
-    <div class="container">
-        <div class="home-grid">
-            <a href="{{ url_for('create_template') }}" class="home-card">
-                <div class="home-card-icon">&#128221;</div>
-                <h2>编制模板</h2>
-                <p>手工定义合同模板字段，设定字段名称、类型和规则。<br>也可上传 .docx 样式文档，自动识别标记快速生成模板。</p>
-                <div class="home-card-footer">
-                    <span class="home-card-badge">支持 .doc .docx</span>
-                    <span class="home-card-arrow">&#8594;</span>
-                </div>
-            </a>
-
-            <a href="{{ url_for('list_templates') }}" class="home-card">
-                <div class="home-card-icon">&#128203;</div>
-                <h2>生成合同</h2>
-                <p>选择已制作好的合同模板，<br>填写字段内容，一键生成 .docx 合同文档。</p>
-                <div class="home-card-footer">
-                    <span class="home-card-badge">已保存模板</span>
-                    <span class="home-card-arrow">&#8594;</span>
-                </div>
-            </a>
-            <a href="{{ url_for('contract_ledger') }}" class="home-card">
-                <div class="home-card-icon">&#128450;</div>
-                <h2>合同台账</h2>
-                <p>查看生成后的合同记录，维护合同编号、金额、对方单位、合同状态和附件下载。</p>
-                <div class="home-card-footer">
-                    <span class="home-card-badge">自动入账</span>
-                    <span class="home-card-arrow">&#8594;</span>
-                </div>
-            </a>
-
-            <a href="{{ url_for('payment_plan_list') }}" class="home-card">
-                <div class="home-card-icon">&#128197;</div>
-                <h2>付款计划</h2>
-                <p>确认自动抓取的付款草稿，跟踪已付未付，并导出下月付款计划 Excel。</p>
-                <div class="home-card-footer">
-                    <span class="home-card-badge">下月导出</span>
-                    <span class="home-card-arrow">&#8594;</span>
-                </div>
-            </a>
+    <!-- Next Month -->
+    <div class="card bg-base-100 shadow-sm">
+        <div class="card-body p-5">
+            <h3 class="card-title text-sm mb-3">
+                <i data-lucide="calendar-days" class="w-4 h-4"></i> 下月应付款
+            </h3>
+            <div class="stat-value text-2xl">{{ next_month.count }}</div>
+            <div class="text-sm text-base-content/60 mt-2">
+                合计 <span class="font-semibold tabular-nums">{{ '%.2f'|format(next_month.amount) }}</span> 元
+            </div>
         </div>
+    </div>
+</div>
 
-        {% set tpl_count = template_count %}
-        {% if tpl_count and tpl_count > 0 %}
-        <div class="recent-templates">
-            <h3>最近使用的模板</h3>
-            <div class="recent-list">
-                {% for tpl in recent_templates %}
-                <a href="{{ url_for('template_editor', name=tpl.filename) }}" class="recent-item">
-                    <span class="recent-icon">&#128196;</span>
-                    <span class="recent-name">{{ tpl.name }}</span>
-                    <span class="recent-meta">{{ tpl.field_count }} 个字段</span>
-                    <span class="recent-arrow">&#8594;</span>
+<!-- Due Soon Alerts -->
+{% if due_soon %}
+<div class="card bg-warning/10 border border-warning/30 shadow-sm mb-6">
+    <div class="card-body p-4">
+        <div class="flex items-center gap-2 mb-2">
+            <i data-lucide="alert-triangle" class="w-5 h-5 text-warning"></i>
+            <h3 class="font-semibold text-sm">即将到期提醒</h3>
+            <span class="badge badge-warning badge-sm">{{ due_soon|length }} 笔</span>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="table table-xs">
+                <thead>
+                    <tr class="text-warning/70">
+                        <th>应付日期</th><th>合同</th><th>款项</th><th>金额</th><th>对方</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for p in due_soon %}
+                    <tr>
+                        <td class="font-mono text-xs {{ 'text-error font-semibold' if p.due_date <= today.strftime('%Y-%m-%d') else '' }}">
+                            {{ p.due_date }}
+                        </td>
+                        <td>
+                            <a href="{{ url_for('contract_detail', contract_id=p.contract_id) }}"
+                               class="link link-hover text-sm">{{ p.contract_title }}</a>
+                        </td>
+                        <td class="text-sm">{{ p.phase_name or '-' }}</td>
+                        <td class="text-sm tabular-nums font-medium">
+                            {{ '%.2f'|format((p.due_amount or 0) - (p.paid_amount or 0)) }}
+                        </td>
+                        <td class="text-xs text-base-content/50">{{ p.counterparty or '-' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<!-- Recent Contracts & Templates -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+    <!-- Recent Contracts -->
+    <div class="card bg-base-100 shadow-sm">
+        <div class="card-body p-5">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="card-title text-sm">
+                    <i data-lucide="book-open" class="w-4 h-4"></i> 最近合同
+                </h3>
+                <a href="{{ url_for('contract_ledger') }}" class="btn btn-ghost btn-xs">全部</a>
+            </div>
+            {% if recent_contracts %}
+            <div class="flex flex-col gap-2">
+                {% for c in recent_contracts %}
+                <a href="{{ url_for('contract_detail', contract_id=c.id) }}"
+                   class="flex items-center gap-3 p-2 rounded-lg hover:bg-base-200 transition-colors">
+                    <div class="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
+                        <i data-lucide="file-text" class="w-4 h-4 text-primary"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-sm font-medium truncate">{{ c.title }}</div>
+                        <div class="text-xs text-base-content/40">{{ c.contract_no or '未编号' }} · {{ c.counterparty or '未知对方' }}</div>
+                    </div>
+                    <span class="badge badge-xs
+                        {{ 'badge-warning' if c.status == 'draft' else 'badge-success' if c.status in ('signed','active') else 'badge-info' if c.status == 'completed' else 'badge-ghost' }}">
+                        {{ status_labels.get(c.status, c.status) }}
+                    </span>
                 </a>
                 {% endfor %}
             </div>
+            {% else %}
+            <p class="text-base-content/40 text-sm text-center py-6">暂无合同记录</p>
+            {% endif %}
         </div>
-        {% endif %}
     </div>
-</body>
-</html>
+
+    <!-- Recent Templates -->
+    <div class="card bg-base-100 shadow-sm">
+        <div class="card-body p-5">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="card-title text-sm">
+                    <i data-lucide="pen-line" class="w-4 h-4"></i> 最近模板
+                </h3>
+                <a href="{{ url_for('list_templates') }}" class="btn btn-ghost btn-xs">全部</a>
+            </div>
+            {% if recent_templates %}
+            <div class="flex flex-col gap-2">
+                {% for tpl in recent_templates %}
+                <a href="{{ url_for('template_editor', name=tpl.filename) }}"
+                   class="flex items-center gap-3 p-2 rounded-lg hover:bg-base-200 transition-colors group">
+                    <div class="w-8 h-8 rounded-lg bg-info/10 flex items-center justify-center flex-shrink-0">
+                        <i data-lucide="layout-grid" class="w-4 h-4 text-info"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-sm font-medium truncate">{{ tpl.name }}</div>
+                        <div class="text-xs text-base-content/40">{{ tpl.field_count }} 个字段</div>
+                    </div>
+                    <i data-lucide="chevron-right" class="w-4 h-4 text-base-content/20 group-hover:text-primary transition-colors"></i>
+                </a>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="text-base-content/40 text-sm text-center py-6">暂无模板</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<!-- Feature Cards -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <a href="{{ url_for('create_template') }}"
+       class="card bg-base-100 shadow-sm hover:shadow-md transition-all hover:-translate-y-1">
+        <div class="card-body">
+            <div class="flex items-start gap-4">
+                <div class="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
+                    <i data-lucide="pen-line" class="w-5 h-5 text-primary"></i>
+                </div>
+                <div class="flex-1">
+                    <h2 class="font-semibold">编制模板</h2>
+                    <p class="text-base-content/50 text-sm">手工定义合同模板字段，或上传 .docx 自动识别标记。</p>
+                </div>
+            </div>
+        </div>
+    </a>
+    <a href="{{ url_for('list_templates') }}"
+       class="card bg-base-100 shadow-sm hover:shadow-md transition-all hover:-translate-y-1">
+        <div class="card-body">
+            <div class="flex items-start gap-4">
+                <div class="w-10 h-10 rounded-xl bg-info/10 flex items-center justify-center flex-shrink-0">
+                    <i data-lucide="layout-grid" class="w-5 h-5 text-info"></i>
+                </div>
+                <div class="flex-1">
+                    <h2 class="font-semibold">生成合同</h2>
+                    <p class="text-base-content/50 text-sm">选择模板填写字段，一键生成 .docx 合同文档。</p>
+                </div>
+            </div>
+        </div>
+    </a>
+    <a href="{{ url_for('contract_ledger') }}"
+       class="card bg-base-100 shadow-sm hover:shadow-md transition-all hover:-translate-y-1">
+        <div class="card-body">
+            <div class="flex items-start gap-4">
+                <div class="w-10 h-10 rounded-xl bg-success/10 flex items-center justify-center flex-shrink-0">
+                    <i data-lucide="book-open" class="w-5 h-5 text-success"></i>
+                </div>
+                <div class="flex-1">
+                    <h2 class="font-semibold">合同台账</h2>
+                    <p class="text-base-content/50 text-sm">查看和管理已生成合同，维护状态、编号和附件。</p>
+                </div>
+            </div>
+        </div>
+    </a>
+    <a href="{{ url_for('payment_plan_list') }}"
+       class="card bg-base-100 shadow-sm hover:shadow-md transition-all hover:-translate-y-1">
+        <div class="card-body">
+            <div class="flex items-start gap-4">
+                <div class="w-10 h-10 rounded-xl bg-warning/10 flex items-center justify-center flex-shrink-0">
+                    <i data-lucide="calendar-days" class="w-5 h-5 text-warning"></i>
+                </div>
+                <div class="flex-1">
+                    <h2 class="font-semibold">付款计划</h2>
+                    <p class="text-base-content/50 text-sm">跟踪付款进度，确认付款节点，导出 Excel 报表。</p>
+                </div>
+            </div>
+        </div>
+    </a>
+</div>
+
+{% endblock %}
