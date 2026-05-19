@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ contract.title }} - 合同详情</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="header">
+        <div class="header-inner">
+            <div style="font-size:28px; line-height:1;">&#128196;</div>
+            <div>
+                <h1>合同详情</h1>
+                <div class="subtitle">{{ contract.title }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="container wide-container">
+        <div class="editor-header">
+            <div>
+                <h2>{{ contract.contract_no or '未编号合同' }}</h2>
+                <div class="file-name">生成时间 {{ contract.created_at }}</div>
+            </div>
+            <div class="editor-actions">
+                <a href="{{ url_for('contract_ledger') }}" class="btn-back">返回台账</a>
+                <a href="{{ url_for('payment_plan_list') }}" class="btn-back">付款计划</a>
+                {% if contract.docx_path %}
+                <a href="{{ url_for('contract_download', contract_id=contract.id) }}" class="btn-generate" style="text-decoration:none;">下载合同</a>
+                {% endif %}
+            </div>
+        </div>
+
+        <form class="ledger-section" method="post" action="{{ url_for('contract_update', contract_id=contract.id) }}">
+            <div class="section-title-row">
+                <h3>台账信息</h3>
+                <button type="submit" class="btn-sm btn-outline">保存台账</button>
+            </div>
+            <div class="ledger-form-grid">
+                <label>合同编号<input name="contract_no" value="{{ contract.contract_no or '' }}"></label>
+                <label>合同名称<input name="title" value="{{ contract.title or '' }}"></label>
+                <label>对方单位<input name="counterparty" value="{{ contract.counterparty or '' }}"></label>
+                <label>合同金额<input name="amount" value="{{ contract.amount if contract.amount is not none else '' }}"></label>
+                <label>签订日期<input name="sign_date" value="{{ contract.sign_date or '' }}" placeholder="YYYY-MM-DD"></label>
+                <label>负责人<input name="owner" value="{{ contract.owner or '' }}"></label>
+                <label>状态
+                    <select name="status">
+                        {% for value, label in contract_status_labels.items() %}
+                        <option value="{{ value }}" {% if contract.status == value %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+            </div>
+        </form>
+
+        <div class="ledger-section">
+            <div class="section-title-row">
+                <div>
+                    <h3>付款计划识别与确认</h3>
+                    <p class="section-hint">自动抓取结果默认是“待确认”。修改无误后设为“已确认”，下月付款计划只导出已确认且未付清的记录。</p>
+                </div>
+                <form method="post" action="{{ url_for('payment_plans_confirm_all', contract_id=contract.id) }}">
+                    <button type="submit" class="btn-sm btn-outline">全部确认</button>
+                </form>
+            </div>
+
+            <form method="post" action="{{ url_for('payment_plans_save', contract_id=contract.id) }}">
+                <input type="hidden" name="plan_count" id="plan_count" value="{{ plans|length }}">
+                <div class="data-table-wrap payment-edit-wrap">
+                    <table class="data-table payment-edit-table">
+                        <thead>
+                            <tr>
+                                <th>款项</th>
+                                <th>确认</th>
+                                <th>付款状态</th>
+                                <th>类型</th>
+                                <th>触发条件</th>
+                                <th>后置天数</th>
+                                <th>预计付款日</th>
+                                <th>比例%</th>
+                                <th>应付金额</th>
+                                <th>已付金额</th>
+                                <th>实付日期</th>
+                                <th>付款条件/备注</th>
+                                <th>原文依据</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="planRows">
+                            {% for p in plans %}
+                            {% set i = loop.index0 %}
+                            <tr>
+                                <td>
+                                    <input type="hidden" name="plan_{{ i }}_id" value="{{ p.id }}">
+                                    <input type="hidden" name="plan_{{ i }}_delete" value="0">
+                                    <input name="plan_{{ i }}_phase_name" value="{{ p.phase_name or '' }}">
+                                    <input type="hidden" name="plan_{{ i }}_confidence" value="{{ p.confidence or 'low' }}">
+                                    <input type="hidden" name="plan_{{ i }}_expected_trigger_date" value="{{ p.expected_trigger_date or '' }}">
+                                    <span class="confidence-badge {{ p.confidence or 'low' }}">{{ confidence_labels.get(p.confidence, p.confidence or '低') }}</span>
+                                </td>
+                                <td>
+                                    <select name="plan_{{ i }}_confirm_status">
+                                        {% for value, label in confirm_status_labels.items() %}
+                                        <option value="{{ value }}" {% if p.confirm_status == value %}selected{% endif %}>{{ label }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </td>
+                                <td>
+                                    <select name="plan_{{ i }}_payment_status">
+                                        {% for value, label in payment_status_labels.items() %}
+                                        <option value="{{ value }}" {% if p.payment_status == value %}selected{% endif %}>{{ label }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </td>
+                                <td>
+                                    <select name="plan_{{ i }}_payment_type">
+                                        <option value="conditional" {% if p.payment_type == 'conditional' %}selected{% endif %}>条件触发</option>
+                                        <option value="fixed_date" {% if p.payment_type == 'fixed_date' %}selected{% endif %}>固定日期</option>
+                                    </select>
+                                </td>
+                                <td><input name="plan_{{ i }}_trigger_event" value="{{ p.trigger_event or '' }}"></td>
+                                <td><input name="plan_{{ i }}_trigger_days" value="{{ p.trigger_days if p.trigger_days is not none else '' }}"></td>
+                                <td><input name="plan_{{ i }}_due_date" value="{{ p.due_date or '' }}" placeholder="YYYY-MM-DD"></td>
+                                <td><input name="plan_{{ i }}_ratio" value="{{ p.ratio if p.ratio is not none else '' }}"></td>
+                                <td><input name="plan_{{ i }}_due_amount" value="{{ p.due_amount if p.due_amount is not none else '' }}"></td>
+                                <td><input name="plan_{{ i }}_paid_amount" value="{{ p.paid_amount if p.paid_amount is not none else 0 }}"></td>
+                                <td><input name="plan_{{ i }}_paid_date" value="{{ p.paid_date or '' }}" placeholder="YYYY-MM-DD"></td>
+                                <td>
+                                    <textarea name="plan_{{ i }}_condition_text" rows="2">{{ p.condition_text or '' }}</textarea>
+                                    <input name="plan_{{ i }}_remark" value="{{ p.remark or '' }}" placeholder="备注">
+                                </td>
+                                <td><textarea name="plan_{{ i }}_source_text" rows="2">{{ p.source_text or '' }}</textarea></td>
+                                <td>
+                                    <button type="button" class="btn-sm btn-danger" onclick="removePlanRow(this)">删除</button>
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="14" class="empty-cell">没有识别到付款条款，可以手动新增付款计划。</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <div class="table-toolbar action-row">
+                    <button type="button" class="btn-sm btn-outline" onclick="addPlanRow()">+ 新增付款计划</button>
+                    <button type="submit" class="btn-generate small-primary">保存付款计划</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        let planIndex = {{ plans|length }};
+
+        function optionHtml(options, selected) {
+            return options.map(function(item) {
+                const sel = item[0] === selected ? ' selected' : '';
+                return '<option value="' + item[0] + '"' + sel + '>' + item[1] + '</option>';
+            }).join('');
+        }
+
+        function addPlanRow() {
+            const body = document.getElementById('planRows');
+            if (body.querySelector('.empty-cell')) body.innerHTML = '';
+            const i = planIndex++;
+            document.getElementById('plan_count').value = planIndex;
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>
+                    <input type="hidden" name="plan_${i}_id" value="">
+                    <input type="hidden" name="plan_${i}_delete" value="0">
+                    <input name="plan_${i}_phase_name" value="">
+                    <input type="hidden" name="plan_${i}_confidence" value="low">
+                    <input type="hidden" name="plan_${i}_expected_trigger_date" value="">
+                    <span class="confidence-badge low">低</span>
+                </td>
+                <td><select name="plan_${i}_confirm_status">${optionHtml([['pending','待确认'],['confirmed','已确认'],['void','已作废']], 'confirmed')}</select></td>
+                <td><select name="plan_${i}_payment_status">${optionHtml([['unpaid','未付款'],['partial','部分付款'],['paid','已付款']], 'unpaid')}</select></td>
+                <td><select name="plan_${i}_payment_type">${optionHtml([['conditional','条件触发'],['fixed_date','固定日期']], 'conditional')}</select></td>
+                <td><input name="plan_${i}_trigger_event" value=""></td>
+                <td><input name="plan_${i}_trigger_days" value=""></td>
+                <td><input name="plan_${i}_due_date" value="" placeholder="YYYY-MM-DD"></td>
+                <td><input name="plan_${i}_ratio" value=""></td>
+                <td><input name="plan_${i}_due_amount" value=""></td>
+                <td><input name="plan_${i}_paid_amount" value="0"></td>
+                <td><input name="plan_${i}_paid_date" value="" placeholder="YYYY-MM-DD"></td>
+                <td>
+                    <textarea name="plan_${i}_condition_text" rows="2"></textarea>
+                    <input name="plan_${i}_remark" value="" placeholder="备注">
+                </td>
+                <td><textarea name="plan_${i}_source_text" rows="2"></textarea></td>
+                <td><button type="button" class="btn-sm btn-danger" onclick="removePlanRow(this)">删除</button></td>
+            `;
+            body.appendChild(tr);
+        }
+
+        function removePlanRow(btn) {
+            if (!confirm('确定删除这条付款计划吗？保存后生效。')) return;
+            const tr = btn.closest('tr');
+            const deleteInput = tr.querySelector('input[name$="_delete"]');
+            const idInput = tr.querySelector('input[name$="_id"]');
+            if (idInput && idInput.value) {
+                deleteInput.value = '1';
+                tr.style.display = 'none';
+            } else {
+                tr.remove();
+            }
+        }
+    </script>
+</body>
+</html>

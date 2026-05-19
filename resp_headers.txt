@@ -1,0 +1,10 @@
+HTTP/1.1 302 FOUND
+Server: Werkzeug/3.1.8 Python/3.12.9
+Date: Fri, 15 May 2026 10:02:06 GMT
+Content-Type: text/html; charset=utf-8
+Content-Length: 305
+Location: /template/_B2_E2_CA%D4%BA_CF_%C4%A3_B0_E5.contract-template
+Vary: Cookie
+Set-Cookie: session=eyJzaWQiOiJjOGUyMWY3MS1mMWJiLTRjOTYtOGEzZC1jNWM4MzZhN2E2ODgifQ.agbvHg.ttVkWhyUIernmEBl5_sAHE9o4WQ; HttpOnly; Path=/
+Connection: close
+

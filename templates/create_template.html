@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>编制模板 - 合同管理工具</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="header">
+        <div class="header-inner">
+            <div style="font-size:28px; line-height:1;">&#128221;</div>
+            <div>
+                <h1>编制模板</h1>
+                <div class="subtitle">手工定义合同模板字段，或上传样式文档自动识别标记</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="container">
+        <!-- ── 样式上传 ── -->
+        <div class="style-upload-card">
+            <div class="style-upload-header">
+                <h2>合同样式（可选）</h2>
+                <span class="style-upload-hint">上传 .docx 格式的合同样式文档，文档中的 <code>{字段名}</code> 标记将被自动识别为字段</span>
+            </div>
+
+            {% if stored_name %}
+            <div class="style-loaded">
+                <div class="style-loaded-icon">&#10003;</div>
+                <div class="style-loaded-info">
+                    <div class="style-loaded-name">{{ raw_name }}</div>
+                    <div class="style-loaded-count">已识别 <strong>{{ detected_fields|length }}</strong> 个标记字段</div>
+                </div>
+                <form method="post" action="{{ url_for('upload_style') }}" enctype="multipart/form-data" style="margin-left:auto;" id="reUploadForm">
+                    <input type="file" name="file" accept=".docx" style="display:none" id="reUploadInput"
+                           onchange="this.form.submit()">
+                    <button type="button" class="btn-sm btn-outline" onclick="document.getElementById('reUploadInput').click()">重新上传</button>
+                </form>
+            </div>
+            {% else %}
+            <form method="post" action="{{ url_for('upload_style') }}" enctype="multipart/form-data" id="uploadForm" onsubmit="return onUploadSubmit()">
+                <div class="upload-zone" id="dropZone"
+                     onclick="document.getElementById('fileInput').click()">
+                    <div class="upload-icon" style="margin:0 auto 12px;">&#128196;</div>
+                    <p>拖拽 .docx 文件到此处，或点击选择文件</p>
+                    <input type="file" name="file" accept=".docx" id="fileInput"
+                           style="display:none" onchange="onFileSelected(this)">
+                    <button type="submit" class="btn-upload" style="margin-top:12px;"
+                            onclick="event.stopPropagation();">
+                        上传样式
+                    </button>
+                </div>
+                <div id="uploadStatus" class="upload-status" style="display:none;">正在上传并解析文档…</div>
+            </form>
+            {% endif %}
+        </div>
+
+        <!-- ── 字段定义 ── -->
+        <form id="templateForm" action="{{ url_for('template_manual_save') }}" method="post">
+            <input type="hidden" name="stored_name" value="{{ stored_name or '' }}">
+
+            <div class="editor-header" style="margin-top:24px;">
+                <div>
+                    <h2>模板信息</h2>
+                </div>
+                <div class="editor-actions">
+                    <a href="{{ url_for('index') }}" class="btn-back">取消</a>
+                    <button type="submit" class="btn-generate" id="saveBtn">保存模板 &#10003;</button>
+                </div>
+            </div>
+
+            <div class="template-name-row">
+                <label for="template_name">模板名称：</label>
+                <input type="text" id="template_name" name="template_name"
+                       class="template-name-input" required placeholder="例如：采购合同模板">
+            </div>
+
+            <div class="field-list">
+                <div class="editor-header" style="border-radius:0; border-bottom: 1px solid #e2e8f0;">
+                    <h2 style="font-size:15px;">字段列表</h2>
+                    <button type="button" class="btn-generate" style="font-size:13px; padding:6px 16px;"
+                            onclick="addField()">+ 添加字段</button>
+                </div>
+
+                <div id="fieldsContainer">
+                    <!-- 字段由 JS 生成 -->
+                </div>
+            </div>
+
+            <div style="text-align:center; margin:32px 0 60px;">
+                <button type="submit" class="btn-generate" style="padding:12px 48px; font-size:16px;">
+                    保存模板 &#10003;
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="spinner"></div>
+        <div class="loading-text">正在保存模板…</div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+        let fieldCount = 0;
+
+        // 安全取值：保留 0 等假值
+        function v(val) { return (val != null && val !== '') ? val : ''; }
+
+        function addField(data) {
+            data = data || {};
+            const idx = fieldCount++;
+            const container = document.getElementById('fieldsContainer');
+
+            const div = document.createElement('div');
+            div.className = 'builder-field-item high-confidence';
+            div.dataset.fieldIndex = idx;
+            div.innerHTML = `
+                <div class="builder-field-header">
+                    <span class="field-type-badge type-text" id="badge_${idx}">文本</span>
+                    <span class="field-index">${idx + 1}</span>
+                    <input type="text" name="field_label_${idx}" value="${data.label || ''}"
+                           class="config-input label-input" style="flex:1;"
+                           placeholder="字段名称，如：甲方名称" oninput="updateLabel(this, ${idx})">
+                </div>
+                <div class="builder-field-config">
+                    <input type="hidden" name="field_key_${idx}" value="${data.key || ''}">
+                    <input type="hidden" name="field_body_index_${idx}" value="${v(data.body_index)}">
+                    <input type="hidden" name="field_placeholder_${idx}" value="${data.placeholder || ''}">
+                    <input type="hidden" name="field_table_index_${idx}" value="${v(data.table_index)}">
+                    <input type="hidden" name="field_row_index_${idx}" value="${v(data.row_index)}">
+                    <input type="hidden" name="field_col_index_${idx}" value="${v(data.col_index)}">
+                    <input type="hidden" name="field_template_row_index_${idx}" value="${v(data.template_row_index)}">
+                    ${data.body_index != null || data.table_index != null || data.template_row_index != null ? '<div style="font-size:11px;color:#64748b;margin-bottom:8px;padding:4px 8px;background:#f0f7ff;border-radius:4px;display:inline-block;">&#128206; 已关联样式位置</div>' : ''}
+                    <div class="variable-hint">
+                        公式变量名：<code id="field_var_${idx}"></code>
+                    </div>
+                    <div class="config-row">
+                        <label>类型：</label>
+                        <select name="field_type_${idx}" class="config-input field-type-select"
+                                onchange="onTypeChange(this, ${idx})">
+                            <option value="text" ${data.field_type === 'text' ? 'selected' : ''}>文本 (单行)</option>
+                            <option value="textarea" ${data.field_type === 'textarea' ? 'selected' : ''}>段落 (多行)</option>
+                            <option value="select" ${data.field_type === 'select' ? 'selected' : ''}>下拉选择</option>
+                            <option value="table" ${data.field_type === 'table' ? 'selected' : ''}>表格</option>
+                            <option value="calculated" ${data.field_type === 'calculated' ? 'selected' : ''}>自动计算</option>
+                        </select>
+                    </div>
+                    <div class="config-row">
+                        <label class="checkbox-wrap-inline">
+                            <input type="checkbox" name="field_required_${idx}" checked> 必填
+                        </label>
+                    </div>
+
+                    <div class="type-config type-config-default" id="config_default_${idx}"
+                         style="display: ${['table','calculated'].includes(data.field_type) ? 'none' : 'block'}">
+                        <div class="config-row">
+                            <label>预制内容：</label>
+                            <textarea name="field_default_${idx}" class="config-input options-input"
+                                      rows="2" placeholder="打开填写页时自动带出的标准内容">${data.default_value || ''}</textarea>
+                        </div>
+                    </div>
+
+                    <!-- Select options -->
+                    <div class="type-config type-config-select" id="config_select_${idx}"
+                         style="display: ${data.field_type === 'select' ? 'block' : 'none'}">
+                        <div class="config-row">
+                            <label>选项（每行一个）：</label>
+                            <textarea name="field_options_${idx}" class="config-input options-input"
+                                      rows="3" placeholder="每行一个选项">${data.options ? data.options.join('\n') : '选项1\n选项2\n选项3'}</textarea>
+                        </div>
+                    </div>
+
+                    <!-- Calculated formula -->
+                    <div class="type-config type-config-calculated" id="config_calc_${idx}"
+                         style="display: ${data.field_type === 'calculated' ? 'block' : 'none'}">
+                        <div class="config-row">
+                            <label>公式：</label>
+                            <input type="text" name="field_formula_${idx}" value="${data.formula || ''}"
+                                   class="config-input formula-input" placeholder="例如: qty * unit_price">
+                        </div>
+                        <div class="config-row">
+                            <label>小数位数：</label>
+                            <select name="field_decimal_${idx}" class="config-input">
+                                <option value="0">0</option>
+                                <option value="1">1</option>
+                                <option value="2" selected>2</option>
+                                <option value="4">4</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Table columns -->
+                    <div class="type-config type-config-table" id="config_table_${idx}"
+                         style="display: ${data.field_type === 'table' ? 'block' : 'none'}">
+                        <div class="config-row"><label>列定义：</label></div>
+                        <div class="table-columns-editor" id="col_editor_${idx}">
+                            ${renderTableColumns(data.columns || [
+                                {label:'产品名称', field_type:'text'},
+                                {label:'数量', field_type:'text'},
+                                {label:'单价', field_type:'text'},
+                                {label:'小计', field_type:'calculated', formula:'qty * unit_price'}
+                            ], idx)}
+                        </div>
+                        <button type="button" class="btn-sm btn-outline" onclick="addColumn(${idx})">+ 添加列</button>
+                    </div>
+
+                    <div class="config-row" style="margin-top:8px;">
+                        <button type="button" class="btn-sm btn-danger" onclick="removeField(this)">删除此字段</button>
+                    </div>
+                </div>
+            `;
+            container.appendChild(div);
+            div.scrollIntoView({behavior: 'smooth', block: 'center'});
+            if (data.label) {
+                updateLabel(div.querySelector('.label-input'), idx);
+            } else {
+                updateLabel(div.querySelector('.label-input'), idx);
+            }
+            if (data.key) {
+                const varEl = document.getElementById('field_var_' + idx);
+                if (varEl) varEl.textContent = data.key;
+                const hidden = document.querySelector(`[name="field_key_${idx}"]`);
+                if (hidden) hidden.value = data.key;
+            }
+            bindColumnLabelHints(div);
+            if (data.field_type) {
+                onTypeChange(div.querySelector('.field-type-select'), idx);
+            }
+        }
+
+        function renderTableColumns(columns, fieldIdx) {
+            return columns.map((col, ci) => `
+                <div class="column-row">
+                    <input type="text" name="col_label_${fieldIdx}_${ci}" value="${col.label}"
+                           class="col-input" placeholder="列名">
+                    <select name="col_type_${fieldIdx}_${ci}" class="col-type-select"
+                            onchange="onColTypeChange(this)">
+                        <option value="text" ${col.field_type === 'text' ? 'selected' : ''}>文本</option>
+                        <option value="textarea" ${col.field_type === 'textarea' ? 'selected' : ''}>段落</option>
+                        <option value="select" ${col.field_type === 'select' ? 'selected' : ''}>选择</option>
+                        <option value="calculated" ${col.field_type === 'calculated' ? 'selected' : ''}>自动计算</option>
+                    </select>
+                    <input type="text" name="col_formula_${fieldIdx}_${ci}" value="${col.formula || ''}"
+                           class="col-formula-input" placeholder="公式"
+                           style="display: ${col.field_type === 'calculated' ? 'inline-block' : 'none'}">
+                    <input type="text" name="col_default_${fieldIdx}_${ci}" value="${col.default_value || ''}"
+                           class="col-input col-default-input" placeholder="预制内容">
+                    <span class="column-var-hint">变量 <code>${escapeHtml(col.key || makeColumnKey(col.label, ci))}</code></span>
+                    <button type="button" class="btn-sm btn-danger" onclick="removeColumn(this)">&#10005;</button>
+                </div>
+            `).join('');
+        }
+
+        function updateLabel(input, idx) {
+            const badge = document.getElementById('badge_' + idx);
+            if (badge) {
+                const val = input.value.trim();
+                badge.textContent = val || '新字段';
+            }
+            const varEl = document.getElementById('field_var_' + idx);
+            if (varEl) {
+                const key = makeFieldKey(input.value, 'field_' + idx);
+                varEl.textContent = key;
+                const hidden = document.querySelector(`[name="field_key_${idx}"]`);
+                if (hidden) hidden.value = key;
+            }
+        }
+
+        function onTypeChange(select, idx) {
+            const badge = document.getElementById('badge_' + idx);
+            const typeNames = {text:'文本', textarea:'段落', select:'选择', table:'表格', calculated:'计算'};
+            badge.textContent = typeNames[select.value] || select.value;
+            badge.className = 'field-type-badge type-' + select.value;
+            ['select', 'calculated', 'table'].forEach(t => {
+                const el = document.getElementById('config_' + t + '_' + idx);
+                if (el) el.style.display = (t === select.value) ? 'block' : 'none';
+            });
+            const defaultBox = document.getElementById('config_default_' + idx);
+            if (defaultBox) {
+                defaultBox.style.display = ['table', 'calculated'].includes(select.value) ? 'none' : 'block';
+            }
+        }
+
+        function removeField(btn) {
+            const item = btn.closest('.builder-field-item');
+            if (document.querySelectorAll('.builder-field-item').length <= 1) {
+                showToast('至少保留一个字段', 'error');
+                return;
+            }
+            item.remove();
+            renumberFields();
+        }
+
+        function renumberFields() {
+            document.querySelectorAll('.builder-field-item').forEach((item, i) => {
+                item.querySelector('.field-index').textContent = i + 1;
+            });
+        }
+
+        function addColumn(fieldIdx) {
+            const editor = document.getElementById('col_editor_' + fieldIdx);
+            if (!editor) return;
+            const rows = editor.querySelectorAll('.column-row');
+            const ci = rows.length;
+            const row = document.createElement('div');
+            row.className = 'column-row';
+            row.innerHTML = `
+                <input type="text" name="col_label_${fieldIdx}_${ci}" value="" class="col-input" placeholder="列名">
+                <select name="col_type_${fieldIdx}_${ci}" class="col-type-select" onchange="onColTypeChange(this)">
+                    <option value="text" selected>文本</option>
+                    <option value="textarea">段落</option>
+                    <option value="select">选择</option>
+                    <option value="calculated">自动计算</option>
+                </select>
+                <input type="text" name="col_formula_${fieldIdx}_${ci}" value="" class="col-formula-input"
+                       placeholder="公式" style="display:none">
+                <input type="text" name="col_default_${fieldIdx}_${ci}" value="" class="col-input col-default-input"
+                       placeholder="预制内容">
+                <span class="column-var-hint">变量 <code>col_${ci}</code></span>
+                <button type="button" class="btn-sm btn-danger" onclick="removeColumn(this)">&#10005;</button>
+            `;
+            editor.appendChild(row);
+            bindColumnLabelHints(editor);
+        }
+
+        function removeColumn(btn) {
+            const row = btn.closest('.column-row');
+            if (row && row.parentElement.querySelectorAll('.column-row').length > 1) {
+                row.remove();
+            }
+        }
+
+        function onColTypeChange(select) {
+            const formulaInput = select.parentElement.querySelector('.col-formula-input');
+            if (formulaInput) {
+                formulaInput.style.display = select.value === 'calculated' ? 'inline-block' : 'none';
+            }
+        }
+
+        function escapeHtml(str) {
+            const d = document.createElement('div');
+            d.textContent = str == null ? '' : String(str);
+            return d.innerHTML;
+        }
+
+        function makeFieldKey(label, fallback) {
+            let key = (label || '').replace(/[^\w\u4e00-\u9fff]/g, '_');
+            key = key.replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+            return key || fallback;
+        }
+
+        function makeColumnKey(label, index) {
+            const keyMap = [
+                ['产品名称', 'product_name'], ['产品', 'product_name'],
+                ['数量', 'qty'],
+                ['单价', 'unit_price'], ['价格', 'unit_price'],
+                ['小计', 'subtotal'], ['合计', 'subtotal'], ['金额', 'amount'],
+                ['总价', 'total_price'],
+                ['规格型号', 'spec'], ['型号', 'spec'],
+                ['单位', 'uom'], ['计量单位', 'uom'],
+                ['备注', 'remark'], ['说明', 'note'],
+                ['税率', 'tax_rate'], ['税额', 'tax_amount']
+            ];
+            const text = label || '';
+            for (const pair of keyMap) {
+                if (text.indexOf(pair[0]) !== -1) return pair[1];
+            }
+            const cleaned = text.replace(/[^\w]/g, '').slice(0, 15);
+            return cleaned || ('col_' + index);
+        }
+
+        function bindColumnLabelHints(root) {
+            root.querySelectorAll('.column-row').forEach((row, ci) => {
+                const input = row.querySelector('[name^="col_label_"]');
+                const hint = row.querySelector('.column-var-hint code');
+                if (!input || !hint) return;
+                const update = () => { hint.textContent = makeColumnKey(input.value, ci); };
+                input.oninput = update;
+                update();
+            });
+        }
+
+        // ── 表单提交 ──
+        document.getElementById('templateForm').addEventListener('submit', function(e) {
+            normalizeTemplateFormNames();
+            const name = document.getElementById('template_name').value.trim();
+            if (!name) {
+                e.preventDefault();
+                showToast('请输入模板名称', 'error');
+                return;
+            }
+            const fields = document.querySelectorAll('.builder-field-item');
+            if (fields.length === 0) {
+                e.preventDefault();
+                showToast('请至少添加一个字段', 'error');
+                return;
+            }
+            document.getElementById('loadingOverlay').classList.add('active');
+        });
+
+        function renameByPrefix(root, prefix, newName) {
+            const el = root.querySelector(`[name^="${prefix}"]`);
+            if (el) el.name = newName;
+        }
+
+        function normalizeTemplateFormNames() {
+            document.querySelectorAll('.builder-field-item').forEach((item, idx) => {
+                item.dataset.fieldIndex = idx;
+                renameByPrefix(item, 'field_label_', `field_label_${idx}`);
+                renameByPrefix(item, 'field_key_', `field_key_${idx}`);
+                renameByPrefix(item, 'field_body_index_', `field_body_index_${idx}`);
+                renameByPrefix(item, 'field_placeholder_', `field_placeholder_${idx}`);
+                renameByPrefix(item, 'field_table_index_', `field_table_index_${idx}`);
+                renameByPrefix(item, 'field_row_index_', `field_row_index_${idx}`);
+                renameByPrefix(item, 'field_col_index_', `field_col_index_${idx}`);
+                renameByPrefix(item, 'field_template_row_index_', `field_template_row_index_${idx}`);
+                renameByPrefix(item, 'field_type_', `field_type_${idx}`);
+                renameByPrefix(item, 'field_required_', `field_required_${idx}`);
+                renameByPrefix(item, 'field_options_', `field_options_${idx}`);
+                renameByPrefix(item, 'field_formula_', `field_formula_${idx}`);
+                renameByPrefix(item, 'field_decimal_', `field_decimal_${idx}`);
+                renameByPrefix(item, 'field_default_', `field_default_${idx}`);
+
+                item.querySelectorAll('.column-row').forEach((row, ci) => {
+                    renameByPrefix(row, 'col_label_', `col_label_${idx}_${ci}`);
+                    renameByPrefix(row, 'col_type_', `col_type_${idx}_${ci}`);
+                    renameByPrefix(row, 'col_formula_', `col_formula_${idx}_${ci}`);
+                    renameByPrefix(row, 'col_default_', `col_default_${idx}_${ci}`);
+                });
+            });
+        }
+
+        function showToast(msg, type) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.className = 'toast ' + type + ' show';
+            setTimeout(() => toast.classList.remove('show'), 3000);
+        }
+
+        // ── 文件上传 ──
+        function onUploadSubmit() {
+            const input = document.getElementById('fileInput');
+            if (!input.files || input.files.length === 0) {
+                // 未选文件，打开文件选择器
+                document.getElementById('fileInput').click();
+                return false;
+            }
+            document.getElementById('uploadStatus').style.display = 'block';
+            return true;
+        }
+
+        function onFileSelected(input) {
+            if (input.files && input.files.length > 0) {
+                document.getElementById('uploadStatus').style.display = 'block';
+                // 用 JS submit 绕过 onsubmit 验证（文件已选好）
+                document.getElementById('uploadForm').submit();
+            }
+        }
+
+        // ── 拖拽上传 ──
+        (function() {
+            const zone = document.getElementById('dropZone');
+            if (zone) {
+                zone.addEventListener('dragover', function(e) {
+                    e.preventDefault();
+                    this.classList.add('dragover');
+                });
+                zone.addEventListener('dragleave', function() {
+                    this.classList.remove('dragover');
+                });
+                zone.addEventListener('drop', function(e) {
+                    e.preventDefault();
+                    this.classList.remove('dragover');
+                    const files = e.dataTransfer.files;
+                    if (files.length > 0) {
+                        document.getElementById('uploadStatus').style.display = 'block';
+                        document.getElementById('fileInput').files = files;
+                        document.getElementById('uploadForm').submit();
+                    }
+                });
+            }
+        })();
+
+        // ── 从检测结果初始化字段 ──
+        {% if detected_fields %}
+        (function() {
+            const fields = {{ detected_fields|tojson }};
+            if (fields && fields.length > 0) {
+                const container = document.getElementById('fieldsContainer');
+                container.innerHTML = '';
+                fieldCount = 0;
+                fields.forEach(function(f) {
+                    var loc = f.location || {};
+                    addField({
+                        label: f.label,
+                        key: f.key,
+                        field_type: f.field_type || 'text',
+                        body_index: loc.body_index,
+                        placeholder: loc.placeholder,
+                        table_index: loc.table_index,
+                        template_row_index: loc.template_row_index,
+                        row_index: loc.row_index,
+                        col_index: loc.col_index,
+                        options: f.options,
+                        columns: f.columns,
+                        formula: f.formula,
+                        default_value: f.default_value,
+                    });
+                });
+            }
+        })();
+        {% else %}
+        // ── 默认一个空字段 ──
+        addField();
+        {% endif %}
+    </script>
+</body>
+</html>

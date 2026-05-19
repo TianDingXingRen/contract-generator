@@ -1,0 +1,796 @@
+{
+  "format_version": "1.0",
+  "template_name": "订货",
+  "source_docx": "33e666a4-6cdd-4c01-81e4-80ca4ca51736.docx",
+  "fields": [
+    {
+      "key": "密级",
+      "label": "密级",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 0,
+        "placeholder": "{密级}"
+      },
+      "id": 0,
+      "default_value": ""
+    },
+    {
+      "key": "合同编号",
+      "label": "合同编号",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 0,
+        "placeholder": "{合同编号}"
+      },
+      "id": 1,
+      "default_value": ""
+    },
+    {
+      "key": "合同名称",
+      "label": "合同名称",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 5,
+        "placeholder": "{合同名称}"
+      },
+      "id": 2,
+      "default_value": ""
+    },
+    {
+      "key": "乙方单位名称",
+      "label": "乙方单位名称",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 12,
+        "placeholder": "{乙方单位名称}"
+      },
+      "id": 3,
+      "default_value": ""
+    },
+    {
+      "key": "签订日期",
+      "label": "签订日期",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 21,
+        "placeholder": "{签订日期}"
+      },
+      "id": 4,
+      "default_value": ""
+    },
+    {
+      "key": "乙方单位名称_1",
+      "label": "乙方单位名称",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 1,
+        "col_index": 1,
+        "placeholder": "{乙方单位名称}"
+      },
+      "id": 5,
+      "default_value": ""
+    },
+    {
+      "key": "乙方统一社会信用代码",
+      "label": "乙方统一社会信用代码",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 2,
+        "col_index": 1,
+        "placeholder": "{乙方统一社会信用代码}"
+      },
+      "id": 6,
+      "default_value": ""
+    },
+    {
+      "key": "乙方地址",
+      "label": "乙方地址",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 3,
+        "col_index": 1,
+        "placeholder": "{乙方地址}"
+      },
+      "id": 7,
+      "default_value": ""
+    },
+    {
+      "key": "乙方邮政编码",
+      "label": "乙方邮政编码",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 4,
+        "col_index": 1,
+        "placeholder": "{乙方邮政编码}"
+      },
+      "id": 8,
+      "default_value": ""
+    },
+    {
+      "key": "乙方电话",
+      "label": "乙方电话",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 5,
+        "col_index": 1,
+        "placeholder": "{乙方电话}"
+      },
+      "id": 9,
+      "default_value": ""
+    },
+    {
+      "key": "乙方开户银行",
+      "label": "乙方开户银行",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 6,
+        "col_index": 1,
+        "placeholder": "{乙方开户银行}"
+      },
+      "id": 10,
+      "default_value": ""
+    },
+    {
+      "key": "乙方账户名",
+      "label": "乙方账户名",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 7,
+        "col_index": 1,
+        "placeholder": "{乙方账户名}"
+      },
+      "id": 11,
+      "default_value": ""
+    },
+    {
+      "key": "乙方账号",
+      "label": "乙方账号",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 8,
+        "col_index": 1,
+        "placeholder": "{乙方账号}"
+      },
+      "id": 12,
+      "default_value": ""
+    },
+    {
+      "key": "甲方联系人",
+      "label": "甲方联系人",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 9,
+        "col_index": 0,
+        "placeholder": "{甲方联系人}"
+      },
+      "id": 13,
+      "default_value": ""
+    },
+    {
+      "key": "甲方联系方式",
+      "label": "甲方联系方式",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 9,
+        "col_index": 0,
+        "placeholder": "{甲方联系方式}"
+      },
+      "id": 14,
+      "default_value": ""
+    },
+    {
+      "key": "乙方法定代表人",
+      "label": "乙方法定代表人",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 9,
+        "col_index": 1,
+        "placeholder": "{乙方法定代表人}"
+      },
+      "id": 15,
+      "default_value": ""
+    },
+    {
+      "key": "乙方联系人",
+      "label": "乙方联系人",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 9,
+        "col_index": 1,
+        "placeholder": "{乙方联系人}"
+      },
+      "id": 16,
+      "default_value": ""
+    },
+    {
+      "key": "乙方联系方式",
+      "label": "乙方联系方式",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 0,
+        "row_index": 9,
+        "col_index": 1,
+        "placeholder": "{乙方联系方式}"
+      },
+      "id": 17,
+      "default_value": ""
+    },
+    {
+      "key": "根据合同标的名称的生产和配套要求_北京中科宇航技术有限公司_以下简称甲方_与乙方单位名称_以下简称乙方_本着平等互利_高效务实的原则_经过充分协商_就合同标的名称订货一事达成一致意见并签订本合同",
+      "label": "根据合同标的名称的生产和配套要求， 北京中科宇航技术有限公司 （以下简称甲方）与乙方单位名称 (以下简称乙方）本着平等互利、高效务实的原则，经过充分协商，就合同标的名称订货一事达成一致意见并签订本合同。",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 25,
+        "placeholder": "{根据合同标的名称的生产和配套要求， 北京中科宇航技术有限公司 （以下简称甲方）与乙方单位名称 (以下简称乙方）本着平等互利、高效务实的原则，经过充分协商，就合同标的名称订货一事达成一致意见并签订本合同。}"
+      },
+      "id": 18,
+      "default_value": ""
+    },
+    {
+      "key": "table_1",
+      "label": "表格2",
+      "field_type": "table",
+      "required": true,
+      "location": {
+        "type": "table",
+        "table_index": 1,
+        "template_row_index": 1
+      },
+      "columns": [
+        {
+          "key": "序号",
+          "label": "序号",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "文件名称",
+          "label": "文件名称",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "文件号",
+          "label": "文件号",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "uom",
+          "label": "发文单位",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "remark",
+          "label": "备注",
+          "field_type": "text",
+          "formula": ""
+        }
+      ],
+      "id": 19
+    },
+    {
+      "key": "table_2",
+      "label": "表格3",
+      "field_type": "table",
+      "required": true,
+      "location": {
+        "type": "table",
+        "table_index": 2,
+        "template_row_index": 1
+      },
+      "columns": [
+        {
+          "key": "序号",
+          "label": "序号",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "文件名称",
+          "label": "文件名称",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "文件号",
+          "label": "文件号",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "remark",
+          "label": "备注",
+          "field_type": "text",
+          "formula": ""
+        }
+      ],
+      "id": 20
+    },
+    {
+      "key": "配合完成的相关试验",
+      "label": "配合完成的相关试验",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 32,
+        "placeholder": "{配合完成的相关试验}"
+      },
+      "id": 21,
+      "default_value": ""
+    },
+    {
+      "key": "提供的服务项目",
+      "label": "提供的服务项目",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 34,
+        "placeholder": "{提供的服务项目}"
+      },
+      "id": 22,
+      "default_value": ""
+    },
+    {
+      "key": "交付日期",
+      "label": "交付日期",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 39,
+        "placeholder": "{交付日期}"
+      },
+      "id": 23,
+      "default_value": ""
+    },
+    {
+      "key": "交付产品名称",
+      "label": "交付产品名称",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 39,
+        "placeholder": "{交付产品名称}"
+      },
+      "id": 24,
+      "default_value": ""
+    },
+    {
+      "key": "table_3",
+      "label": "表格4",
+      "field_type": "table",
+      "required": true,
+      "location": {
+        "type": "table",
+        "table_index": 3,
+        "template_row_index": 1
+      },
+      "columns": [
+        {
+          "key": "序号",
+          "label": "序号",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "product_name",
+          "label": "产品名称",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "spec",
+          "label": "规格型号",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "uom",
+          "label": "单位",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "qty",
+          "label": "订货数量",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "unit_price",
+          "label": "单价（万元）",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "subtotal",
+          "label": "合计（万元）",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "tax_rate",
+          "label": "增值税率",
+          "field_type": "text",
+          "formula": ""
+        },
+        {
+          "key": "remark",
+          "label": "备注",
+          "field_type": "text",
+          "formula": ""
+        }
+      ],
+      "id": 25
+    },
+    {
+      "key": "总计金额",
+      "label": "总计金额",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "table_cell",
+        "table_index": 3,
+        "row_index": 2,
+        "col_index": 2,
+        "placeholder": "{总计金额}"
+      },
+      "id": 26,
+      "default_value": ""
+    },
+    {
+      "key": "执行的法律法规",
+      "label": "执行的法律法规",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 44,
+        "placeholder": "{执行的法律法规}"
+      },
+      "id": 27,
+      "default_value": ""
+    },
+    {
+      "key": "合同标的",
+      "label": "合同标的",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 62,
+        "placeholder": "{合同标的}"
+      },
+      "id": 28,
+      "default_value": ""
+    },
+    {
+      "key": "小写合同金额",
+      "label": "小写合同金额",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 62,
+        "placeholder": "{小写合同金额}"
+      },
+      "id": 29,
+      "default_value": ""
+    },
+    {
+      "key": "大写合同金额",
+      "label": "大写合同金额",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 62,
+        "placeholder": "{大写合同金额}"
+      },
+      "id": 30,
+      "default_value": ""
+    },
+    {
+      "key": "不含税金额",
+      "label": "不含税金额",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 62,
+        "placeholder": "{不含税金额}"
+      },
+      "id": 31,
+      "default_value": ""
+    },
+    {
+      "key": "税额",
+      "label": "税额",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 62,
+        "placeholder": "{税额}"
+      },
+      "id": 32,
+      "default_value": ""
+    },
+    {
+      "key": "字段名",
+      "label": "字段名",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 66,
+        "placeholder": "{字段名}"
+      },
+      "id": 33,
+      "default_value": ""
+    },
+    {
+      "key": "合同金额",
+      "label": "合同金额",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 67,
+        "placeholder": "{合同金额}"
+      },
+      "id": 34,
+      "default_value": ""
+    },
+    {
+      "key": "付款时间",
+      "label": "付款时间",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 67,
+        "placeholder": "{付款时间}"
+      },
+      "id": 35,
+      "default_value": ""
+    },
+    {
+      "key": "付款第几笔",
+      "label": "付款第几笔",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 69,
+        "placeholder": "{付款第几笔}"
+      },
+      "id": 36,
+      "default_value": ""
+    },
+    {
+      "key": "本笔支付款项百分比",
+      "label": "本笔支付款项百分比",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 69,
+        "placeholder": "{本笔支付款项百分比}"
+      },
+      "id": 37,
+      "default_value": ""
+    },
+    {
+      "key": "本笔支付款项金额",
+      "label": "本笔支付款项金额",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 69,
+        "placeholder": "{本笔支付款项金额}"
+      },
+      "id": 38,
+      "default_value": ""
+    },
+    {
+      "key": "本笔支付款项大写金额",
+      "label": "本笔支付款项大写金额",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 69,
+        "placeholder": "{本笔支付款项大写金额}"
+      },
+      "id": 39,
+      "default_value": ""
+    },
+    {
+      "key": "本笔支付款项时间",
+      "label": "本笔支付款项时间",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 69,
+        "placeholder": "{本笔支付款项时间}"
+      },
+      "id": 40,
+      "default_value": ""
+    },
+    {
+      "key": "N日内提供发票",
+      "label": "N日内提供发票",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 70,
+        "placeholder": "{N日内提供发票}"
+      },
+      "id": 41,
+      "default_value": ""
+    },
+    {
+      "key": "税率",
+      "label": "税率",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 70,
+        "placeholder": "{税率}"
+      },
+      "id": 42,
+      "default_value": ""
+    },
+    {
+      "key": "乙方账户名称",
+      "label": "乙方账户名称",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 72,
+        "placeholder": "{乙方账户名称}"
+      },
+      "id": 43,
+      "default_value": ""
+    },
+    {
+      "key": "乙方开户银行",
+      "label": "乙方开户银行",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 73,
+        "placeholder": "{乙方开户银行}"
+      },
+      "id": 44,
+      "default_value": ""
+    },
+    {
+      "key": "乙方银行账号",
+      "label": "乙方银行账号",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 74,
+        "placeholder": "{乙方银行账号}"
+      },
+      "id": 45,
+      "default_value": ""
+    },
+    {
+      "key": "字段名",
+      "label": "字段名",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 90,
+        "placeholder": "{字段名}"
+      },
+      "id": 46,
+      "default_value": ""
+    },
+    {
+      "key": "逾期周期",
+      "label": "逾期周期",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 95,
+        "placeholder": "{逾期周期}"
+      },
+      "id": 47,
+      "default_value": ""
+    },
+    {
+      "key": "字段名",
+      "label": "字段名",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 107,
+        "placeholder": "{字段名}"
+      },
+      "id": 48,
+      "default_value": ""
+    },
+    {
+      "key": "字段名",
+      "label": "字段名",
+      "field_type": "text",
+      "required": true,
+      "location": {
+        "type": "paragraph",
+        "body_index": 136,
+        "placeholder": "{字段名}"
+      },
+      "id": 49,
+      "default_value": ""
+    }
+  ]
+}

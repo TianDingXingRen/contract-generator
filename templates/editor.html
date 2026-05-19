@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>填写合同 - 合同生成工具</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="header">
+        <div class="header-inner">
+            <div style="font-size:28px; line-height:1;">&#9997;</div>
+            <div>
+                <h1>填写合同</h1>
+                <div class="subtitle">{{ template_name }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="container">
+        <form id="editorForm" action="{{ url_for('generate') }}" method="post">
+            <div class="editor-header">
+                <div>
+                    <h2>共 {{ field_count }} 个字段</h2>
+                    <div class="file-name">{{ template_name }}</div>
+                </div>
+                <div class="editor-actions">
+                    <a href="{{ url_for('list_templates') }}" class="btn-back">返回列表</a>
+                    <button type="button" class="btn-back" id="saveDefaultsBtn">
+                        保存为预制内容
+                    </button>
+                    <button type="submit" class="btn-generate" id="generateBtn">
+                        生成合同 &#11127;
+                    </button>
+                </div>
+            </div>
+
+            <!-- 进度 -->
+            <div class="progress-bar-wrap">
+                <div class="progress-bar">
+                    <span id="filledCount">0</span>/{{ field_count }} 已填写
+                    <div class="progress-track">
+                        <div class="progress-fill" id="progressFill" style="width:0%"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 字段列表 -->
+            <div class="field-list">
+                {% for field in fields %}
+                {% set ft = field.field_type %}
+                {% set fid = field.id %}
+                {% set fkey = field.key %}
+
+                <div class="field-item {% if ft == 'calculated' %}field-calc{% endif %}"
+                     id="field_{{ fid }}" data-field-key="{{ fkey }}">
+
+                    <div class="field-label">
+                        <span class="field-index">{{ loop.index }}</span>
+                        {{ field.label }}
+                        <code class="var-code">{{ fkey }}</code>
+                        {% if field.required %}<span class="required-mark">*</span>{% endif %}
+                        <span class="field-type-tag tag-{{ ft }}">
+                            {{ {'text':'单行','textarea':'多行','select':'选择','table':'表格','calculated':'自动'}[ft] or ft }}
+                        </span>
+                    </div>
+
+                    {% if field.context_before or field.context_after %}
+                    <div class="field-context">
+                        <span class="hl-before">{{ field.context_before }}</span>
+                        <span class="hl-placeholder">{ }</span>
+                        <span class="hl-after">{{ field.context_after }}</span>
+                    </div>
+                    {% endif %}
+
+                    {% if field.table_info %}
+                    <div class="field-table-info">{{ field.table_info }}</div>
+                    {% endif %}
+
+                    {# ── TEXT ── #}
+                    {% if ft == 'text' %}
+                    <input type="text" name="field_{{ fid }}" class="field-input"
+                           placeholder="请输入{{ field.label }}…"
+                           value="{{ field.default_value or '' }}"
+                           data-field-key="{{ fkey }}"
+                           oninput="onFieldChange({{ fid }}); triggerCalc({{ fid }})">
+
+                    {# ── TEXTAREA ── #}
+                    {% elif ft == 'textarea' %}
+                    <textarea name="field_{{ fid }}" class="field-input textarea"
+                              placeholder="请输入{{ field.label }}…" rows="3"
+                              data-field-key="{{ fkey }}"
+                              oninput="onFieldChange({{ fid }}); triggerCalc({{ fid }})">{{ field.default_value or '' }}</textarea>
+
+                    {# ── SELECT ── #}
+                    {% elif ft == 'select' and field.options %}
+                    <select name="field_{{ fid }}" class="field-select"
+                            data-field-key="{{ fkey }}"
+                            onchange="onFieldChange({{ fid }}); triggerCalc({{ fid }})">
+                        <option value="">— 请选择 —</option>
+                        {% for opt in field.options %}
+                        <option value="{{ opt }}" {% if opt == field.default_value %}selected{% endif %}>{{ opt }}</option>
+                        {% endfor %}
+                    </select>
+
+                    {# ── CALCULATED ── #}
+                    {% elif ft == 'calculated' %}
+                    <div class="calc-display">
+                        <input type="text" class="field-input calc-result"
+                               id="calc_{{ fid }}" readonly
+                               placeholder="自动计算"
+                               value=""
+                               data-formula="{{ field.formula or '' }}"
+                               data-decimals="{{ field.decimal_places or 2 }}"
+                               data-depends="{{ field.depends_on|tojson if field.depends_on else '[]' }}">
+                        <div class="calc-hint" id="calc_hint_{{ fid }}">
+                            {% if field.formula %}
+                            公式: {{ field.formula }}
+                            {% endif %}
+                        </div>
+                        <div class="formula-var-list">
+                            <span class="var-list-title">可用变量</span>
+                            {% for source in fields %}
+                                {% if source.field_type != 'calculated' and source.field_type != 'table' %}
+                                <span class="var-chip" title="{{ source.label }}">
+                                    {{ source.label }} <code>{{ source.key }}</code>
+                                </span>
+                                {% endif %}
+                            {% endfor %}
+                        </div>
+                    </div>
+                    <input type="hidden" name="field_{{ fid }}" id="calc_input_{{ fid }}" value="">
+
+                    {# ── TABLE ── #}
+                    {% elif ft == 'table' %}
+                    <div class="table-field-wrap">
+                        <table class="table-editor" id="table_{{ fid }}">
+                            <thead id="table_head_{{ fid }}">
+                                <!-- 列头由 JS 动态生成（支持编辑列名、删除列） -->
+                            </thead>
+                            <tbody id="table_body_{{ fid }}">
+                                <!-- 数据行由 JS 动态生成 -->
+                            </tbody>
+                        </table>
+                        <div class="table-toolbar">
+                            <button type="button" class="btn-sm btn-outline" onclick="addTableRow({{ fid }})">
+                                + 添加行
+                            </button>
+                            <button type="button" class="btn-sm btn-outline" onclick="removeTableRow({{ fid }})"
+                                    id="removeRow_{{ fid }}">
+                                - 删除末行
+                            </button>
+                            <span class="toolbar-sep"></span>
+                            <button type="button" class="btn-sm btn-outline" onclick="addTableColumn({{ fid }})">
+                                + 添加列
+                            </button>
+                            <button type="button" class="btn-sm btn-outline" onclick="removeTableColumn({{ fid }})">
+                                - 删除末列
+                            </button>
+                        </div>
+                        <!-- 序列化的表格数据 (JSON) -->
+                        <input type="hidden" name="field_{{ fid }}" id="table_data_{{ fid }}" value="[]">
+                        <input type="hidden" id="table_columns_{{ fid }}"
+                               value='{{ field.columns|tojson }}'>
+                        <input type="hidden" id="table_default_rows_{{ fid }}"
+                               value='{{ (field.default_rows or [])|tojson }}'>
+                        <!-- 列定义提交（编辑器可能增删改了列） -->
+                        <input type="hidden" name="table_cols_{{ fid }}" id="table_cols_input_{{ fid }}"
+                               value='{{ field.columns|tojson }}'>
+                    </div>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+
+            <!-- 底部操作 -->
+            <div style="text-align:center; margin-bottom:60px;">
+                <button type="submit" class="btn-generate" style="padding:12px 48px; font-size:16px;">
+                    生成合同 &#11127;
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="spinner"></div>
+        <div class="loading-text">正在生成合同文档…</div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+        // ── 数据 ──
+        const fields = {{ fields|tojson }};
+        const totalFields = {{ field_count }};
+        const filledCount = document.getElementById('filledCount');
+        const progressFill = document.getElementById('progressFill');
+
+        // ── 表格列定义（可变，支持 CRUD）──
+        const columnsData = {};
+
+        function escapeHtml(str) {
+            const d = document.createElement('div');
+            d.textContent = str;
+            return d.innerHTML;
+        }
+
+        // ── 初始化表格 ──
+        document.addEventListener('DOMContentLoaded', function() {
+            {% for field in fields %}
+            {% if field.field_type == 'table' %}
+            initTable({{ field.id }});
+            {% endif %}
+            {% endfor %}
+            recalcAllFields();
+            updateProgress();
+        });
+
+        // ── 进度更新 ──
+        function onFieldChange(id) {
+            const item = document.getElementById('field_' + id);
+            const input = item.querySelector('.field-input, .field-select, textarea');
+            if (input && input.value.trim()) {
+                item.classList.add('filled');
+            } else {
+                item.classList.remove('filled');
+            }
+            updateProgress();
+        }
+
+        function updateProgress() {
+            let filled = 0;
+            document.querySelectorAll('.field-item').forEach(item => {
+                // 跳过计算字段
+                if (item.classList.contains('field-calc')) return;
+                // 表格字段：有数据行就算填了
+                if (item.querySelector('.table-editor')) {
+                    const tbody = item.querySelector('tbody');
+                    if (tbody && tbody.querySelectorAll('tr').length > 0) {
+                        filled++;
+                        return;
+                    }
+                }
+                const input = item.querySelector('.field-input, .field-select, textarea');
+                if (input && input.value.trim()) filled++;
+            });
+            filledCount.textContent = filled;
+            const pct = totalFields > 0 ? Math.round((filled / totalFields) * 100) : 0;
+            progressFill.style.width = pct + '%';
+        }
+
+        // ── 表格编辑 ──
+        function initTable(fid) {
+            initTableColumns(fid);
+            const defaultsRaw = document.getElementById('table_default_rows_' + fid).value;
+            let defaultRows = [];
+            try { defaultRows = JSON.parse(defaultsRaw || '[]'); } catch(e) {}
+            if (Array.isArray(defaultRows) && defaultRows.length > 0) {
+                defaultRows.forEach(row => addTableRow(fid, row));
+            } else {
+                addTableRow(fid);
+            }
+        }
+
+        function initTableColumns(fid) {
+            const raw = document.getElementById('table_columns_' + fid).value;
+            columnsData[fid] = JSON.parse(raw);
+            renderTableHeader(fid);
+        }
+
+        function renderTableHeader(fid) {
+            const cols = columnsData[fid] || [];
+            let html = '<tr><th class="row-num-col">#</th>';
+            cols.forEach(function(col, ci) {
+                html += '<th>';
+                html += '<span class="th-wrap">';
+                html += '<input type="text" class="th-input" value="' + escapeHtml(col.label) + '" onchange="updateColumnLabel(' + fid + ',' + ci + ',this.value)" title="编辑列名">';
+                html += '<code class="var-code table-var-code">' + escapeHtml(col.key || ('col_' + ci)) + '</code>';
+                if (col.field_type === 'calculated') {
+                    html += ' <span class="calc-tag">自动</span>';
+                }
+                html += '<button type="button" class="th-del-btn" onclick="removeTableColumnAt(' + fid + ',' + ci + ')" title="删除此列">&times;</button>';
+                html += '</span>';
+                html += '</th>';
+            });
+            html += '<th class="row-action-col"></th></tr>';
+            document.getElementById('table_head_' + fid).innerHTML = html;
+            syncColumnsInput(fid);
+        }
+
+        function addTableColumn(fid) {
+            var cols = columnsData[fid];
+            var ci = cols.length;
+            var newKey = generateColumnKey(fid);
+            cols.push({key: newKey, label: '新列' + (ci + 1), field_type: 'text', formula: ''});
+
+            renderTableHeader(fid);
+
+            // 为现有每行添加对应的 td
+            var colDef = cols[ci];
+            var tbody = document.getElementById('table_body_' + fid);
+            tbody.querySelectorAll('tr').forEach(function(tr) {
+                var rowIdx = parseInt(tr.dataset.rowIndex);
+                var td = document.createElement('td');
+                if (colDef.field_type === 'calculated') {
+                    td.innerHTML = '<span class="calc-cell" id="tcalc_' + fid + '_' + rowIdx + '_' + ci + '">0</span>';
+                    td.dataset.formula = colDef.formula || '';
+                    td.dataset.colKey = newKey;
+                    td.dataset.rowIdx = rowIdx;
+                } else {
+                    var inp = document.createElement('input');
+                    inp.type = 'text';
+                    inp.className = 'table-cell-input';
+                    inp.dataset.colKey = newKey;
+                    inp.dataset.rowIdx = rowIdx;
+                    inp.placeholder = colDef.label;
+                    inp.oninput = function() {
+                        recalcTableRow(fid, parseInt(this.dataset.rowIdx));
+                        updateTableData(fid);
+                        updateProgress();
+                    };
+                    td.appendChild(inp);
+                }
+                // 插入到 action 列之前
+                tr.insertBefore(td, tr.lastElementChild);
+            });
+
+            syncColumnsInput(fid);
+            updateTableData(fid);
+        }
+
+        function removeTableColumn(fid) {
+            var cols = columnsData[fid];
+            if (cols.length <= 1) return;
+            removeTableColumnAt(fid, cols.length - 1);
+        }
+
+        function removeTableColumnAt(fid, ci) {
+            var cols = columnsData[fid];
+            if (cols.length <= 1) return;
+
+            cols.splice(ci, 1);
+            renderTableHeader(fid);
+
+            // 移除每行对应的 td（+1 跳过多号列）
+            var tbody = document.getElementById('table_body_' + fid);
+            tbody.querySelectorAll('tr').forEach(function(tr) {
+                var td = tr.children[ci + 1];
+                if (td) tr.removeChild(td);
+            });
+
+            syncColumnsInput(fid);
+            updateTableData(fid);
+        }
+
+        function updateColumnLabel(fid, ci, label) {
+            var cols = columnsData[fid];
+            if (cols[ci]) {
+                cols[ci].label = label;
+                // 更新现有行中该列的 placeholder
+                var tbody = document.getElementById('table_body_' + fid);
+                tbody.querySelectorAll('tr').forEach(function(tr) {
+                    var inp = tr.children[ci + 1] ? tr.children[ci + 1].querySelector('.table-cell-input') : null;
+                    if (inp) inp.placeholder = label;
+                });
+            }
+            syncColumnsInput(fid);
+        }
+
+        function generateColumnKey(fid) {
+            var existing = {};
+            (columnsData[fid] || []).forEach(function(c) { existing[c.key] = true; });
+            var idx = 0;
+            while (existing['col_' + idx]) idx++;
+            return 'col_' + idx;
+        }
+
+        function syncColumnsInput(fid) {
+            document.getElementById('table_cols_input_' + fid).value = JSON.stringify(columnsData[fid]);
+        }
+
+        function addTableRow(fid, rowData) {
+            const tbody = document.getElementById('table_body_' + fid);
+            const columns = columnsData[fid] || [];
+            const rowIdx = tbody.querySelectorAll('tr').length + 1;
+            rowData = rowData || {};
+
+            const tr = document.createElement('tr');
+            tr.dataset.rowIndex = rowIdx - 1;
+
+            // 行号列
+            const numTd = document.createElement('td');
+            numTd.className = 'row-num';
+            numTd.textContent = rowIdx;
+            tr.appendChild(numTd);
+
+            // 数据列
+            columns.forEach((col, ci) => {
+                const td = document.createElement('td');
+                if (col.field_type === 'calculated') {
+                    td.innerHTML = `<span class="calc-cell" id="tcalc_${fid}_${rowIdx - 1}_${ci}">0</span>`;
+                    td.dataset.formula = col.formula || '';
+                    td.dataset.colKey = col.key;
+                    td.dataset.rowIdx = rowIdx - 1;
+                } else {
+                    const inp = document.createElement('input');
+                    inp.type = 'text';
+                    inp.className = 'table-cell-input';
+                    inp.dataset.colKey = col.key;
+                    inp.dataset.rowIdx = rowIdx - 1;
+                    inp.placeholder = col.label;
+                    inp.value = rowData[col.key] != null ? rowData[col.key] : (col.default_value || '');
+                    inp.oninput = function() {
+                        recalcTableRow(fid, parseInt(this.dataset.rowIdx));
+                        updateTableData(fid);
+                        updateProgress();
+                    };
+                    td.appendChild(inp);
+                }
+                tr.appendChild(td);
+            });
+
+            // 删除按钮列
+            const actionTd = document.createElement('td');
+            actionTd.innerHTML = '<button type="button" class="btn-sm btn-danger" onclick="removeThisRow(this)">&#10005;</button>';
+            tr.appendChild(actionTd);
+
+            tbody.appendChild(tr);
+            recalcTableRow(fid, rowIdx - 1);
+            updateTableData(fid);
+            updateProgress();
+        }
+
+        function removeTableRow(fid) {
+            const tbody = document.getElementById('table_body_' + fid);
+            if (tbody.querySelectorAll('tr').length <= 1) return;
+            tbody.removeChild(tbody.lastElementChild);
+            updateTableData(fid);
+            renumberRows(fid);
+            updateProgress();
+        }
+
+        function removeThisRow(btn) {
+            const tr = btn.closest('tr');
+            const tbody = tr.parentElement;
+            if (tbody.querySelectorAll('tr').length <= 1) return;
+            tbody.removeChild(tr);
+            const fid = parseInt(tbody.id.replace('table_body_', ''));
+            updateTableData(fid);
+            renumberRows(fid);
+            updateProgress();
+        }
+
+        function renumberRows(fid) {
+            const tbody = document.getElementById('table_body_' + fid);
+            tbody.querySelectorAll('tr').forEach((tr, i) => {
+                tr.querySelector('.row-num').textContent = i + 1;
+                tr.dataset.rowIndex = i;
+                tr.querySelectorAll('[data-row-idx]').forEach(el => el.dataset.rowIdx = i);
+            });
+        }
+
+        function recalcTableRow(fid, rowIdx) {
+            const tbody = document.getElementById('table_body_' + fid);
+            const tr = tbody.querySelector(`tr[data-row-index="${rowIdx}"]`);
+            if (!tr) return;
+
+            const columns = columnsData[fid] || [];
+
+            // 构建行上下文
+            const context = {};
+            tr.querySelectorAll('.table-cell-input').forEach(inp => {
+                const val = parseFloat(inp.value) || 0;
+                context[inp.dataset.colKey] = val;
+            });
+
+            // 计算每列
+            tr.querySelectorAll('[data-formula]').forEach(td => {
+                const formula = td.dataset.formula;
+                if (!formula) return;
+                try {
+                    const result = safeEval(formula, context);
+                    td.textContent = result.toFixed(2);
+                } catch(e) {
+                    td.textContent = '?';
+                }
+            });
+        }
+
+        function updateTableData(fid) {
+            const tbody = document.getElementById('table_body_' + fid);
+            const columns = columnsData[fid] || [];
+            const rows = [];
+
+            tbody.querySelectorAll('tr').forEach(tr => {
+                const row = {};
+                tr.querySelectorAll('.table-cell-input').forEach(inp => {
+                    row[inp.dataset.colKey] = inp.value;
+                });
+                tr.querySelectorAll('[data-formula]').forEach(td => {
+                    row[td.dataset.colKey] = td.textContent;
+                });
+                if (Object.keys(row).length > 0) rows.push(row);
+            });
+
+            document.getElementById('table_data_' + fid).value = JSON.stringify(rows);
+        }
+
+        // ── 计算字段 ──
+        function triggerCalc(changedId) {
+            const changedField = fields.find(f => f.id === changedId);
+            if (!changedField || !changedField.key) return;
+
+            const changedKey = changedField.key;
+            // 找到所有依赖 changedKey 的计算字段
+            document.querySelectorAll('.calc-result').forEach(el => {
+                const depends = JSON.parse(el.dataset.depends || '[]');
+                if (depends.includes(changedKey)) {
+                    recalcField(el);
+                }
+            });
+        }
+
+        function recalcField(el) {
+            const fid = parseInt(el.id.replace('calc_', ''));
+            const formula = el.dataset.formula;
+            const decimals = parseInt(el.dataset.decimals || 2);
+            const context = {};
+
+            // 收集所有字段当前值
+            fields.forEach(f => {
+                const key = f.key;
+                if (!key) return;
+                const item = document.getElementById('field_' + f.id);
+                if (!item) return;
+                const input = item.querySelector('.field-input, .field-select, textarea');
+
+                if (f.field_type === 'table') {
+                    // 表格字段：获取 SUM(col_key)
+                    try {
+                        const data = JSON.parse(document.getElementById('table_data_' + f.id).value || '[]');
+                        // 检查是否有使用 SUM(table.col)
+                        data.forEach((row, ri) => {
+                            Object.keys(row).forEach(ck => {
+                                context[`${key}.${ck}`] = parseFloat(row[ck]) || 0;
+                            });
+                        });
+                    } catch(e) {}
+                } else if (input) {
+                    const val = parseFloat(input.value);
+                    context[key] = isNaN(val) ? (input.value || 0) : val;
+                }
+            });
+
+            try {
+                let result = safeEval(formula, context);
+                if (typeof result === 'number') {
+                    result = result.toFixed(decimals);
+                }
+                el.value = result;
+                document.getElementById('calc_input_' + fid).value = result;
+            } catch(e) {
+                el.value = '';
+                el.placeholder = '公式错误';
+            }
+        }
+
+        function recalcAllFields() {
+            document.querySelectorAll('.calc-result').forEach(el => {
+                recalcField(el);
+            });
+        }
+
+        // ── 安全求值 (客户端简化版) ──
+        function safeEval(expr, context) {
+            if (!expr || !expr.trim()) return 0;
+            // 处理 SUM(a, b, c...) 聚合
+            expr = expr.replace(/SUM\(([^)]+)\)/g, function(match, args) {
+                const vals = args.split(',').map(s => {
+                    s = s.trim();
+                    if (s in context) return parseFloat(context[s]) || 0;
+                    if (!isNaN(parseFloat(s))) return parseFloat(s);
+                    return 0;
+                });
+                return vals.reduce((a, b) => a + b, 0);
+            });
+
+            // 替换变量为值
+            let resolved = expr;
+            for (const [key, val] of Object.entries(context)) {
+                const re = new RegExp('\\b' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'g');
+                resolved = resolved.replace(re, parseFloat(val) || 0);
+            }
+
+            try {
+                return Function('"use strict"; return (' + resolved + ')')();
+            } catch(e) {
+                return 0;
+            }
+        }
+
+        // ── 表单提交（生成合同）──
+        document.getElementById('saveDefaultsBtn').addEventListener('click', function() {
+            var btn = this;
+            var originalText = btn.textContent;
+            Object.keys(columnsData).forEach(function(fid) {
+                try {
+                    syncColumnsInput(parseInt(fid));
+                    updateTableData(parseInt(fid));
+                } catch(e) {}
+            });
+
+            btn.disabled = true;
+            btn.textContent = '保存中…';
+
+            fetch('{{ url_for("save_template_defaults") }}', {
+                method: 'POST',
+                body: new FormData(document.getElementById('editorForm'))
+            })
+            .then(function(response) {
+                return response.json().then(function(data) {
+                    if (!response.ok || !data.success) {
+                        throw new Error(data.message || '保存失败');
+                    }
+                    return data;
+                });
+            })
+            .then(function(data) {
+                showToast(data.message || '预制内容已保存', 'success');
+            })
+            .catch(function(err) {
+                showToast(err.message || '保存失败', 'error');
+                console.error('保存预制内容失败:', err);
+            })
+            .finally(function() {
+                btn.disabled = false;
+                btn.textContent = originalText;
+            });
+        });
+
+        document.getElementById('editorForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var overlay = document.getElementById('loadingOverlay');
+            var btn = document.getElementById('generateBtn');
+            var origText = btn.textContent;
+
+            // ── 验证 ──
+            const emptyFields = [];
+            document.querySelectorAll('.field-item').forEach(function(item) {
+                if (item.classList.contains('field-calc')) return;
+                if (item.querySelector('.table-editor')) {
+                    var tbody = item.querySelector('tbody');
+                    if (!tbody || tbody.querySelectorAll('tr').length === 0) {
+                        emptyFields.push(item.querySelector('.field-label').textContent.trim());
+                    }
+                    return;
+                }
+                var input = item.querySelector('.field-input, .field-select, textarea');
+                if (input && !input.value.trim()) {
+                    emptyFields.push(item.querySelector('.field-label').textContent.trim());
+                }
+            });
+            if (emptyFields.length > 0 && emptyFields.length === totalFields - document.querySelectorAll('.field-calc').length) {
+                showToast('请至少填写一个字段后再生成', 'error');
+                return;
+            }
+
+            // ── 显示遮罩 ──
+            btn.disabled = true;
+            btn.textContent = '生成中…';
+            overlay.classList.add('active');
+
+            // ── 同步表格列定义 ──
+            Object.keys(columnsData).forEach(function(fid) {
+                try { syncColumnsInput(parseInt(fid)); } catch(e) {}
+            });
+
+            // ── 使用 fetch + blob 下载文档 ──
+            var form = e.target;
+            var formData = new FormData(form);
+
+            fetch(form.action, {
+                method: 'POST',
+                body: formData
+            })
+            .then(function(response) {
+                if (!response.ok) {
+                    return response.text().then(function(text) {
+                        throw new Error(text.substring(0, 300) || '服务器错误');
+                    });
+                }
+                // 检查响应类型：必须是 docx 文件
+                var contentType = response.headers.get('Content-Type') || '';
+                if (contentType.indexOf('officedocument') === -1 && contentType.indexOf('octet-stream') === -1) {
+                    return response.text().then(function(text) {
+                        throw new Error('服务器返回了意外的响应类型，请刷新页面后重试');
+                    });
+                }
+                var disposition = response.headers.get('Content-Disposition') || '';
+                var detailUrl = response.headers.get('X-Contract-Detail-Url') || '';
+                var filename = '合同.docx';
+                var match = disposition.match(/filename\*?=(?:UTF-8'')?([^;\s"']+)/i);
+                if (match) {
+                    try { filename = decodeURIComponent(match[1]); } catch(e) {}
+                }
+                return response.blob().then(function(blob) {
+                    return { blob: blob, filename: filename, detailUrl: detailUrl };
+                });
+            })
+            .then(function(result) {
+                var url = window.URL.createObjectURL(result.blob);
+                var a = document.createElement('a');
+                a.href = url;
+                a.download = result.filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                window.URL.revokeObjectURL(url);
+                // 恢复界面
+                overlay.classList.remove('active');
+                btn.disabled = false;
+                btn.textContent = origText;
+                showToast('合同已生成', 'success');
+                if (result.detailUrl) {
+                    setTimeout(function() {
+                        window.location.href = result.detailUrl;
+                    }, 800);
+                }
+            })
+            .catch(function(err) {
+                overlay.classList.remove('active');
+                btn.disabled = false;
+                btn.textContent = origText;
+                showToast(err.message || '生成失败', 'error');
+                console.error('生成错误:', err);
+            });
+        });
+
+        function showToast(msg, type) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.className = 'toast ' + type + ' show';
+            setTimeout(() => toast.classList.remove('show'), 3000);
+        }
+
+        // 初始化进度
+        updateProgress();
+    </script>
+</body>
+</html>

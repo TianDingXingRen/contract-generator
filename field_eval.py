@@ -1,0 +1,245 @@
+"""计算字段公式求值模块
+
+使用 ast.parse 白名单安全求值，支持 + - * / 四则运算和 SUM 聚合。
+"""
+
+import ast
+import operator
+import re
+
+# ── 安全运算白名单 ──────────────────────────
+_SAFE_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
+    ast.USub: operator.neg,
+    ast.UAdd: operator.pos,
+}
+
+
+class FormulaError(ValueError):
+    """公式求值错误"""
+    pass
+
+
+class _EvalVisitor(ast.NodeVisitor):
+    """AST 求值访问器"""
+
+    def __init__(self, context):
+        self.context = context
+
+    def visit(self, node):
+        if isinstance(node, ast.Expression):
+            return self.visit(node.body)
+        elif isinstance(node, ast.Constant):
+            return node.value
+        elif isinstance(node, ast.BinOp):
+            op = _SAFE_OPS.get(type(node.op))
+            if op is None:
+                raise FormulaError(f'不支持的运算符: {type(node.op).__name__}')
+            return op(self.visit(node.left), self.visit(node.right))
+        elif isinstance(node, ast.UnaryOp):
+            op = _SAFE_OPS.get(type(node.op))
+            if op is None:
+                raise FormulaError(f'不支持的运算符: {type(node.op).__name__}')
+            return op(self.visit(node.operand))
+        elif isinstance(node, ast.Name):
+            if node.id in self.context:
+                val = self.context[node.id]
+                try:
+                    return float(val)
+                except (ValueError, TypeError):
+                    return 0
+            raise FormulaError(f'未找到变量: {node.id}')
+        elif isinstance(node, ast.Call):
+            func_name = node.func.id if isinstance(node.func, ast.Name) else ''
+            args = [self.visit(a) for a in node.args]
+
+            if func_name == 'SUM':
+                return sum(args)
+            elif func_name == 'AVG':
+                return sum(args) / len(args) if args else 0
+            elif func_name == 'MAX':
+                return max(args) if args else 0
+            elif func_name == 'MIN':
+                return min(args) if args else 0
+            elif func_name == 'COUNT':
+                return len(args)
+            else:
+                raise FormulaError(f'不支持的函数: {func_name}')
+        elif isinstance(node, ast.List):
+            return [self.visit(el) for el in node.elts]
+        else:
+            raise FormulaError(f'不支持的表达式: {type(node).__name__}')
+
+
+def safe_eval(expr, context=None):
+    """安全求值公式表达式
+
+    参数:
+        expr: 公式字符串，如 "unit_price * quantity"
+        context: 变量值字典，如 {'unit_price': 100, 'quantity': 5}
+
+    返回:
+        计算结果 (float)
+
+    示例:
+        >>> safe_eval('2 + 3 * 4')
+        14.0
+        >>> safe_eval('unit_price * qty', {'unit_price': 100, 'qty': 5})
+        500.0
+        >>> safe_eval('SUM(a, b, c)', {'a': 1, 'b': 2, 'c': 3})
+        6.0
+    """
+    if context is None:
+        context = {}
+
+    # 空公式返回 0
+    if not expr or not expr.strip():
+        return 0
+
+    try:
+        tree = ast.parse(expr.strip(), mode='eval')
+        visitor = _EvalVisitor(context)
+        result = visitor.visit(tree)
+        return result
+    except SyntaxError as e:
+        raise FormulaError(f'公式语法错误: {e}')
+    except FormulaError:
+        raise
+    except Exception as e:
+        raise FormulaError(f'公式求值失败: {e}')
+
+
+def resolve_table_aggregate(rows_data, column_key, func='SUM'):
+    """计算表格列的聚合值
+
+    参数:
+        rows_data: [{col_key: value}, ...] 表格行数据列表
+        column_key: 要聚合的列 key
+        func: 聚合函数 SUM/AVG/MAX/MIN/COUNT
+
+    返回:
+        聚合结果 (float)
+    """
+    values = []
+    for row in rows_data:
+        raw = row.get(column_key, 0)
+        if isinstance(raw, (int, float)):
+            values.append(raw)
+        else:
+            try:
+                values.append(float(raw))
+            except (ValueError, TypeError):
+                values.append(0)
+
+    if func == 'SUM':
+        return sum(values)
+    elif func == 'AVG':
+        return sum(values) / len(values) if values else 0
+    elif func == 'MAX':
+        return max(values) if values else 0
+    elif func == 'MIN':
+        return min(values) if values else 0
+    elif func == 'COUNT':
+        return len(values)
+    return 0
+
+
+def sort_fields_by_dependency(fields):
+    """按依赖关系拓扑排序字段
+
+    返回排序后的字段列表，计算字段在依赖的输入字段之后
+
+    参数:
+        fields: 字段定义列表，每个含 key, field_type, formula, depends_on 等
+    """
+    # 分离输入字段和计算字段
+    input_fields = [f for f in fields if f.get('field_type') not in ('calculated',)]
+    calc_fields = [f for f in fields if f.get('field_type') == 'calculated']
+
+    # 构建依赖图
+    calc_by_key = {f['key']: f for f in fields if f.get('key')}
+    resolved = {f['key'] for f in input_fields if f.get('key')}
+    ordered_calcs = []
+    remaining = list(calc_fields)
+
+    # 迭代解析
+    max_iter = len(calc_fields) * 2
+    for _ in range(max_iter):
+        if not remaining:
+            break
+        newly_resolved = []
+        still_remaining = []
+        for f in remaining:
+            deps = _get_calc_deps(f)
+            if all(d in resolved for d in deps):
+                ordered_calcs.append(f)
+                resolved.add(f['key'])
+                newly_resolved.append(f['key'])
+            else:
+                still_remaining.append(f)
+        remaining = still_remaining
+        if not newly_resolved:
+            break  # 无法继续解析
+
+    # 未解析的追加到末尾
+    ordered_calcs.extend(remaining)
+    return input_fields + ordered_calcs
+
+
+def _get_calc_deps(field):
+    """获取计算字段的依赖列表"""
+    formula = field.get('formula', '')
+    # 从公式中提取变量名 (不含 SUM() 等函数名)
+    deps = set()
+    try:
+        tree = ast.parse(formula, mode='eval')
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id not in ('SUM', 'AVG', 'MAX', 'MIN', 'COUNT'):
+                deps.add(node.id)
+    except SyntaxError:
+        pass
+    field_deps = field.get('depends_on', [])
+    deps.update(field_deps)
+    return deps
+
+
+def format_number(value, decimal_places=2):
+    """格式化数字，保留指定位数小数"""
+    try:
+        v = float(value)
+        return round(v, decimal_places)
+    except (ValueError, TypeError):
+        return value
+
+
+def get_calc_deps(field):
+    """获取计算字段的依赖列表（公开接口）"""
+    return _get_calc_deps(field)
+
+
+def make_col_key(label, index):
+    """从列标签生成键名"""
+    key_map = {
+        '产品名称': 'product_name', '产品': 'product_name',
+        '数量': 'qty',
+        '单价': 'unit_price', '价格': 'unit_price',
+        '小计': 'subtotal', '合计': 'subtotal', '金额': 'amount',
+        '总价': 'total_price',
+        '规格型号': 'spec', '型号': 'spec',
+        '单位': 'uom', '计量单位': 'uom',
+        '备注': 'remark', '说明': 'note',
+        '税率': 'tax_rate',
+        '税额': 'tax_amount',
+    }
+    for kw, key in key_map.items():
+        if kw in label:
+            base = key
+            break
+    else:
+        base = re.sub(r'[^\w]', '', label)[:15] or f'col_{index}'
+
+    return base

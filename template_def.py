@@ -1,0 +1,171 @@
+"""模板定义管理模块
+
+.contract-template 格式的加载、保存、验证、列表管理
+"""
+
+import json
+import os
+import re
+import time
+
+TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates')
+
+
+def _ensure_dir():
+    os.makedirs(TEMPLATES_DIR, exist_ok=True)
+
+
+class TemplateValidationError(Exception):
+    pass
+
+
+class TemplateDef:
+    """模板定义封装"""
+
+    REQUIRED_FIELDS = {'format_version', 'template_name', 'source_docx', 'fields'}
+    VALID_FIELD_TYPES = {'text', 'textarea', 'select', 'table', 'calculated'}
+    VALID_LOCATION_TYPES = {'paragraph', 'table', 'table_cell'}
+
+    def __init__(self, data=None):
+        self.data = data or self._default()
+        self._path = None
+
+    @staticmethod
+    def _default():
+        return {
+            'format_version': '1.0',
+            'template_name': '',
+            'source_docx': '',
+            'fields': [],
+        }
+
+    @classmethod
+    def create(cls, name, source_docx, fields):
+        """从检测结果创建模板定义"""
+        data = cls._default()
+        data['template_name'] = name
+        data['source_docx'] = source_docx
+        data['fields'] = fields
+        return cls(data)
+
+    @classmethod
+    def load(cls, path):
+        """从文件加载模板定义"""
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        obj = cls(data)
+        obj._path = path
+        return obj
+
+    def save(self, path=None):
+        """保存模板定义到文件"""
+        _ensure_dir()
+        self._path = path or self._path or self._default_path()
+        with open(self._path, 'w', encoding='utf-8') as f:
+            json.dump(self.data, f, ensure_ascii=False, indent=2)
+        return self._path
+
+    def _default_path(self):
+        name = re.sub(r'[^\w一-鿿]', '_', self.data.get('template_name', 'untitled'))
+        return os.path.join(TEMPLATES_DIR, f'{name}.contract-template')
+
+    def validate(self):
+        """验证模板定义完整性"""
+        errors = []
+        for field in self.REQUIRED_FIELDS:
+            if field not in self.data:
+                errors.append(f'缺少必需字段: {field}')
+
+        if not isinstance(self.data.get('fields'), list):
+            errors.append('fields 必须是数组')
+            raise TemplateValidationError('; '.join(errors))
+
+        for i, f in enumerate(self.data['fields']):
+            if not f.get('label'):
+                errors.append(f'fields[{i}] 缺少 label')
+            if f.get('field_type') not in self.VALID_FIELD_TYPES:
+                errors.append(f'fields[{i}] 无效的 field_type: {f.get("field_type")}')
+            if f.get('field_type') == 'select' and not f.get('options'):
+                errors.append(f'fields[{i}] select 类型缺少 options')
+            if f.get('field_type') == 'calculated':
+                if not f.get('formula'):
+                    errors.append(f'fields[{i}] calculated 类型缺少 formula')
+            if f.get('field_type') == 'table':
+                if not f.get('columns'):
+                    errors.append(f'fields[{i}] table 类型缺少 columns')
+            loc = f.get('location', {})
+            if loc.get('type') not in self.VALID_LOCATION_TYPES:
+                errors.append(f'fields[{i}] 无效的 location.type: {loc.get("type")}')
+
+        if errors:
+            raise TemplateValidationError('; '.join(errors))
+
+    def to_dict(self):
+        """转为字典"""
+        return self.data
+
+    @property
+    def name(self):
+        return self.data.get('template_name', '未命名模板')
+
+    @property
+    def field_count(self):
+        return len(self.data.get('fields', []))
+
+    def get_field_by_key(self, key):
+        for f in self.data.get('fields', []):
+            if f.get('key') == key:
+                return f
+        return None
+
+
+def list_templates():
+    """列出所有已保存的模板"""
+    _ensure_dir()
+    templates = []
+    if not os.path.isdir(TEMPLATES_DIR):
+        return templates
+
+    for fname in os.listdir(TEMPLATES_DIR):
+        if not fname.endswith('.contract-template'):
+            continue
+        path = os.path.join(TEMPLATES_DIR, fname)
+        try:
+            tpl = TemplateDef.load(path)
+            stat = os.stat(path)
+            templates.append({
+                'path': path,
+                'name': tpl.name,
+                'filename': fname,
+                'field_count': tpl.field_count,
+                'created': time.strftime('%Y-%m-%d %H:%M', time.localtime(stat.st_ctime)),
+                'modified': time.strftime('%Y-%m-%d %H:%M', time.localtime(stat.st_mtime)),
+            })
+        except Exception:
+            templates.append({
+                'path': path,
+                'name': fname.replace('.contract-template', ''),
+                'filename': fname,
+                'field_count': 0,
+                'created': '',
+                'modified': '',
+            })
+
+    templates.sort(key=lambda t: t['modified'], reverse=True)
+    return templates
+
+
+def delete_template(filename):
+    """删除模板文件"""
+    _ensure_dir()
+    filename = os.path.basename(filename or '')
+    if not filename.endswith('.contract-template'):
+        return False
+    path = os.path.abspath(os.path.join(TEMPLATES_DIR, filename))
+    templates_root = os.path.abspath(TEMPLATES_DIR)
+    if os.path.commonpath([templates_root, path]) != templates_root:
+        return False
+    if os.path.exists(path):
+        os.remove(path)
+        return True
+    return False

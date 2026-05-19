@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>模板列表 - 合同生成工具</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="header">
+        <div class="header-inner">
+            <div style="font-size:28px; line-height:1;">&#128196;</div>
+            <div>
+                <h1>我的模板</h1>
+                <div class="subtitle">选择模板填写合同，或手动定义新模板</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="editor-header">
+            <div>
+                <h2>已保存的模板</h2>
+            </div>
+            <div class="editor-actions">
+                <a href="{{ url_for('contract_ledger') }}" class="btn-back">合同台账</a>
+                <a href="{{ url_for('payment_plan_list') }}" class="btn-back">付款计划</a>
+                <a href="{{ url_for('create_template') }}" class="btn-generate" style="text-decoration:none;">&#43; 新建模板</a>
+            </div>
+        </div>
+
+        {% if templates %}
+        <div class="template-grid">
+            {% for tpl in templates %}
+            <div class="template-card">
+                <div class="template-card-header">
+                    <span class="template-icon">&#128203;</span>
+                    <h3>{{ tpl.name }}</h3>
+                </div>
+                <div class="template-card-meta">
+                    <div>{{ tpl.field_count }} 个字段</div>
+                    <div class="template-date">修改于 {{ tpl.modified }}</div>
+                </div>
+                <div class="template-card-actions">
+                    <a href="{{ url_for('template_editor', name=tpl.filename) }}" class="btn-generate" style="text-decoration:none; font-size:14px; padding:8px 20px;">
+                        填写合同
+                    </a>
+                    <form method="post" action="{{ url_for('template_delete', filename=tpl.filename) }}"
+                          style="display:inline"
+                          onsubmit="return confirm('确定删除模板「{{ tpl.name }}」？')">
+                        <button type="submit" class="btn-back" style="color:#dc2626;">删除</button>
+                    </form>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <div class="empty-icon">&#128196;</div>
+            <h2>还没有模板</h2>
+            <p>编制合同模板，定义字段名称、类型和规则，快速生成合同文档。</p>
+            <a href="{{ url_for('create_template') }}" class="btn-generate" style="display:inline-block; margin-top:16px; text-decoration:none;">
+                编制模板
+            </a>
+        </div>
+        {% endif %}
+    </div>
+</body>
+</html>

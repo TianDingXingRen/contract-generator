@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+build/
+dist/
+sessions/
+uploads/
+output/
+*.db
+*.spec
