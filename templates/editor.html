@@ -15,20 +15,26 @@
     <!-- Toolbar -->
     <div class="card bg-base-100 shadow-sm mb-4">
         <div class="card-body p-4">
-            <div class="editor-header flex items-center justify-between flex-wrap gap-3">
-                <div>
+            <div class="editor-header flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                <div class="min-w-0">
                     <h2 class="font-semibold">共 {{ field_count }} 个字段</h2>
-                    <div class="text-xs text-base-content/50">{{ template_name }}</div>
+                    <div class="text-xs text-base-content/50 truncate">{{ template_name }}</div>
                 </div>
-                <div class="editor-actions flex gap-2">
-                    <button type="button" class="btn btn-ghost btn-sm" id="saveDefaultsBtn">
-                        <i data-lucide="save" class="w-4 h-4"></i> 保存为预制内容
+                <div class="editor-actions grid grid-cols-2 sm:flex sm:flex-wrap sm:justify-end gap-2 w-full md:w-auto">
+                    <button type="button" class="btn btn-ghost btn-sm w-full sm:w-auto justify-center" id="saveDefaultsBtn">
+                        <i data-lucide="save" class="w-4 h-4"></i>
+                        <span class="hidden sm:inline">保存为预制内容</span>
+                        <span class="sm:hidden">保存预制</span>
                     </button>
-                    <label class="flex items-center gap-1.5 cursor-pointer text-sm px-2">
+                    <label class="btn btn-ghost btn-sm w-full sm:w-auto justify-center gap-1.5 cursor-pointer whitespace-nowrap">
                         <input type="checkbox" name="generate_pdf" value="1" class="checkbox checkbox-xs">
-                        同时生成 PDF
+                        <span>生成 PDF</span>
                     </label>
-                    <button type="submit" class="btn btn-primary" id="generateBtn">
+                    <button type="button" class="btn btn-ghost btn-sm w-full sm:w-auto justify-center" id="previewBtn"
+                            onclick="submitPreview()">
+                        <i data-lucide="eye" class="w-4 h-4"></i> 预览
+                    </button>
+                    <button type="submit" class="btn btn-primary btn-sm sm:btn-md col-span-2 sm:col-span-1 w-full sm:w-auto justify-center" id="generateBtn">
                         生成合同 <span class="ml-1">→</span>
                     </button>
                 </div>
@@ -39,7 +45,7 @@
     <!-- Batch Mode Toggle -->
     <div class="card bg-base-100 shadow-sm mb-4" x-data="{ batchMode: false, counterparties: '', batchFieldKey: '' }">
         <div class="card-body p-4">
-            <label class="flex items-center gap-2 cursor-pointer">
+            <label class="flex flex-wrap items-center gap-2 cursor-pointer">
                 <input type="checkbox" class="checkbox checkbox-sm" x-model="batchMode" id="batchToggle">
                 <span class="text-sm font-medium">批量生成</span>
                 <span class="text-xs text-base-content/50">为多个对方单位同时生成合同</span>
@@ -79,15 +85,36 @@
         </div>
     </div>
 
-    <!-- Field List -->
-    <div class="field-list flex flex-col gap-3 mb-8">
+    <div class="grid grid-cols-1 lg:grid-cols-[230px_1fr] gap-4 items-start">
+        <aside class="bg-base-100 border border-base-300 rounded-lg p-3 lg:sticky lg:top-4" data-testid="editor-sidebar">
+            <div class="text-xs text-base-content/50 mb-2">字段导航</div>
+            <div class="grid grid-cols-2 gap-1 mb-3">
+                <button type="button" class="btn btn-ghost btn-xs editor-filter active" data-filter="all">全部</button>
+                <button type="button" class="btn btn-ghost btn-xs editor-filter" data-filter="required">必填</button>
+                <button type="button" class="btn btn-ghost btn-xs editor-filter" data-filter="empty">未填</button>
+                <button type="button" class="btn btn-ghost btn-xs editor-filter" data-filter="calc">公式</button>
+            </div>
+            <div class="max-h-[55vh] overflow-auto divide-y divide-base-200" id="fieldNavigator">
+                {% for field in fields %}
+                <a href="#field_{{ field.id }}" class="field-nav-link flex items-center gap-2 py-2 text-xs hover:text-primary"
+                   data-nav-field="{{ field.id }}">
+                    <span class="w-5 h-5 rounded bg-base-200 inline-flex items-center justify-center font-mono">{{ loop.index }}</span>
+                    <span class="truncate">{{ field.label }}</span>
+                </a>
+                {% endfor %}
+            </div>
+        </aside>
+
+        <!-- Field List -->
+        <div class="field-list flex flex-col gap-3 mb-8">
         {% for field in fields %}
         {% set ft = field.field_type %}
         {% set fid = field.id %}
         {% set fkey = field.key %}
 
         <div class="field-item card bg-base-100 shadow-sm {% if ft == 'calculated' %}field-calc{% endif %}"
-             id="field_{{ fid }}" data-field-key="{{ fkey }}">
+             id="field_{{ fid }}" data-field-key="{{ fkey }}" data-field-type="{{ ft }}"
+             data-required="{{ '1' if field.required else '0' }}" data-filled="0">
             <div class="card-body p-5">
 
                 <div class="field-label flex items-center gap-2 mb-2 font-medium text-sm">
@@ -200,6 +227,7 @@
             </div>
         </div>
         {% endfor %}
+        </div>
     </div>
 
     <!-- Submit -->
@@ -209,6 +237,27 @@
         </button>
     </div>
 </form>
+
+<div id="generationResultPanel" class="hidden bg-base-100 border border-success/30 rounded-lg shadow-sm p-4 mb-4" data-testid="generation-result">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div>
+            <h3 class="font-semibold text-success">合同已生成</h3>
+            <p class="text-sm text-base-content/60" id="generationResultText">文件已开始下载。</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <a href="#" class="btn btn-primary btn-sm" id="resultDownloadLink">
+                <i data-lucide="download" class="w-4 h-4"></i> 下载文件
+            </a>
+            <a href="#" class="btn btn-ghost btn-sm hidden" id="resultDetailLink">
+                <i data-lucide="book-open" class="w-4 h-4"></i> 查看详情
+            </a>
+            <a href="#" class="btn btn-ghost btn-sm hidden" id="resultPdfLink">
+                <i data-lucide="file-down" class="w-4 h-4"></i> 下载 PDF
+            </a>
+            <button type="button" class="btn btn-ghost btn-sm" id="resultContinueBtn">继续填写</button>
+        </div>
+    </div>
+</div>
 
 <!-- Loading Overlay -->
 <div class="loading-overlay fixed inset-0 bg-base-100/80 z-[1000] flex items-center justify-center flex-col gap-4 hidden" id="loadingOverlay">
@@ -227,6 +276,7 @@
     const filledCount = document.getElementById('filledCount');
     const progressFill = document.getElementById('progressFill');
     const columnsData = {};
+    let currentGeneratedUrl = '';
 
     function escapeHtml(str) {
         const d = document.createElement('div');
@@ -243,6 +293,8 @@
         {% endfor %}
         recalcAllFields();
         updateProgress();
+        bindEditorFilters();
+        setEditorFilter('all');
         lucide.createIcons();
     });
 
@@ -252,9 +304,13 @@
         const input = item.querySelector('.field-input, .field-select, textarea');
         if (input && input.value.trim()) {
             item.classList.add('filled');
+            item.dataset.filled = '1';
         } else {
             item.classList.remove('filled');
+            item.dataset.filled = '0';
         }
+        const nav = document.querySelector('[data-nav-field="' + id + '"]');
+        if (nav) nav.classList.toggle('text-success', item.dataset.filled === '1');
         updateProgress();
     }
 
@@ -264,14 +320,42 @@
             if (item.classList.contains('field-calc')) return;
             if (item.querySelector('.table-editor')) {
                 const tbody = item.querySelector('tbody');
-                if (tbody && tbody.querySelectorAll('tr').length > 0) { filled++; return; }
+                const tableFilled = !!(tbody && tbody.querySelectorAll('tr').length > 0);
+                item.dataset.filled = tableFilled ? '1' : '0';
+                if (tableFilled) { filled++; return; }
             }
             const input = item.querySelector('.field-input, .field-select, textarea');
-            if (input && input.value.trim()) filled++;
+            const isFilled = !!(input && input.value.trim());
+            item.dataset.filled = isFilled ? '1' : '0';
+            if (isFilled) filled++;
         });
         filledCount.textContent = filled;
         const pct = totalFields > 0 ? Math.round((filled / totalFields) * 100) : 0;
         progressFill.style.width = pct + '%';
+    }
+
+    function bindEditorFilters() {
+        document.querySelectorAll('.editor-filter').forEach(function(btn) {
+            btn.addEventListener('click', function() {
+                setEditorFilter(btn.dataset.filter || 'all');
+            });
+        });
+    }
+
+    function setEditorFilter(filter) {
+        document.querySelectorAll('.editor-filter').forEach(function(btn) {
+            btn.classList.toggle('btn-primary', btn.dataset.filter === filter);
+            btn.classList.toggle('btn-ghost', btn.dataset.filter !== filter);
+        });
+        document.querySelectorAll('.field-item').forEach(function(item) {
+            var visible = true;
+            if (filter === 'required') visible = item.dataset.required === '1';
+            if (filter === 'empty') visible = item.dataset.filled !== '1' && !item.classList.contains('field-calc');
+            if (filter === 'calc') visible = item.dataset.fieldType === 'calculated';
+            item.classList.toggle('hidden', !visible);
+            const nav = document.querySelector('[data-nav-field="' + item.id.replace('field_', '') + '"]');
+            if (nav) nav.classList.toggle('hidden', !visible);
+        });
     }
 
     // ── Table editor ──
@@ -674,7 +758,6 @@
             var a = document.createElement('a');
             a.href = url; a.download = result.filename;
             document.body.appendChild(a); a.click(); a.remove();
-            window.URL.revokeObjectURL(url);
             if (result.pdfUrl) {
                 var pdfFrame = document.createElement('iframe');
                 pdfFrame.style.display = 'none';
@@ -689,9 +772,7 @@
             } else {
                 showToast(result.isBatch ? '批量合同已生成' : '合同已生成', 'success');
             }
-            if (!result.isBatch && result.detailUrl) {
-                setTimeout(function() { window.location.href = result.detailUrl; }, 800);
-            }
+            showGenerationResult(result, url);
         })
         .catch(function(err) {
             overlay.classList.remove('active');
@@ -699,6 +780,47 @@
             showToast(err.message || '生成失败', 'error');
             console.error(err);
         });
+    });
+
+    function showGenerationResult(result, blobUrl) {
+        if (currentGeneratedUrl) {
+            window.URL.revokeObjectURL(currentGeneratedUrl);
+        }
+        currentGeneratedUrl = blobUrl;
+
+        const panel = document.getElementById('generationResultPanel');
+        const downloadLink = document.getElementById('resultDownloadLink');
+        const detailLink = document.getElementById('resultDetailLink');
+        const pdfLink = document.getElementById('resultPdfLink');
+        const resultText = document.getElementById('generationResultText');
+
+        downloadLink.href = blobUrl;
+        downloadLink.download = result.filename || (result.isBatch ? '批量合同.zip' : '合同.docx');
+        resultText.textContent = result.isBatch
+            ? '批量合同已开始下载，可在这里重新下载生成文件。'
+            : '合同已开始下载，可查看详情或继续填写。';
+
+        if (!result.isBatch && result.detailUrl) {
+            detailLink.href = result.detailUrl;
+            detailLink.classList.remove('hidden');
+        } else {
+            detailLink.classList.add('hidden');
+        }
+
+        if (result.pdfUrl) {
+            pdfLink.href = result.pdfUrl;
+            pdfLink.classList.remove('hidden');
+        } else {
+            pdfLink.classList.add('hidden');
+        }
+
+        panel.classList.remove('hidden');
+        panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (window.lucide) { lucide.createIcons(); }
+    }
+
+    document.getElementById('resultContinueBtn').addEventListener('click', function() {
+        document.getElementById('generationResultPanel').classList.add('hidden');
     });
 
     function showToast(msg, type) {
@@ -710,5 +832,16 @@
     }
 
     updateProgress();
+
+    function submitPreview() {
+        var form = document.getElementById('editorForm');
+        var originalAction = form.action;
+        var originalTarget = form.target;
+        form.action = '{{ url_for("template_preview", name=template_name) }}';
+        form.target = '_blank';
+        form.submit();
+        form.action = originalAction;
+        form.target = originalTarget;
+    }
 </script>
 {% endblock %}

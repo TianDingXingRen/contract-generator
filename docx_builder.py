@@ -318,6 +318,7 @@ def get_table_count(doc):
 
 def dump_body_structure(docx_path):
     """调试用：打印文档 body 结构"""
+    import logging
     from docx import Document
     doc = Document(docx_path)
     body = doc.element.body
@@ -333,11 +334,11 @@ def dump_body_structure(docx_path):
             for t in child.iter(qn('w:t')):
                 if t.text:
                     text += t.text
-            print(f'  P[{para_idx}]: {text[:80]}')
+            logging.debug('  P[%d]: %s', para_idx, text[:80])
             para_idx += 1
         elif tag == 'tbl':
             rows = child.findall(qn('w:tr'))
-            print(f'  TABLE[{table_idx}]: {len(rows)} 行')
+            logging.debug('  TABLE[%d]: %d 行', table_idx, len(rows))
             for ri, row in enumerate(rows):
                 cells = row.findall(qn('w:tc'))
                 cell_texts = []
@@ -348,7 +349,7 @@ def dump_body_structure(docx_path):
                             if t.text:
                                 ct += t.text
                     cell_texts.append(ct.strip())
-                print(f'    行{ri}: {cell_texts}')
+                logging.debug('    行%d: %s', ri, cell_texts)
             table_idx += 1
 
 

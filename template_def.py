@@ -83,7 +83,15 @@ class TemplateDef:
             errors.append('fields 必须是数组')
             raise TemplateValidationError('; '.join(errors))
 
+        seen_keys = set()
         for i, f in enumerate(self.data['fields']):
+            key = f.get('key')
+            if not key:
+                errors.append(f'fields[{i}] 缺少 key')
+            elif key in seen_keys:
+                errors.append(f'fields[{i}] 字段 key 重复: {key}')
+            else:
+                seen_keys.add(key)
             if not f.get('label'):
                 errors.append(f'fields[{i}] 缺少 label')
             if f.get('field_type') not in self.VALID_FIELD_TYPES:
@@ -96,9 +104,30 @@ class TemplateDef:
             if f.get('field_type') == 'table':
                 if not f.get('columns'):
                     errors.append(f'fields[{i}] table 类型缺少 columns')
+                else:
+                    col_keys = set()
+                    for ci, col in enumerate(f.get('columns', [])):
+                        col_key = col.get('key')
+                        if not col_key:
+                            errors.append(f'fields[{i}].columns[{ci}] 缺少 key')
+                        elif col_key in col_keys:
+                            errors.append(f'fields[{i}].columns[{ci}] 列 key 重复: {col_key}')
+                        else:
+                            col_keys.add(col_key)
+                        if not col.get('label'):
+                            errors.append(f'fields[{i}].columns[{ci}] 缺少 label')
+                        if col.get('field_type') == 'calculated' and not col.get('formula'):
+                            errors.append(f'fields[{i}].columns[{ci}] calculated 类型缺少 formula')
             loc = f.get('location', {})
             if loc.get('type') not in self.VALID_LOCATION_TYPES:
                 errors.append(f'fields[{i}] 无效的 location.type: {loc.get("type")}')
+
+        if not errors:
+            try:
+                import field_eval
+                field_eval.sort_fields_by_dependency(self.data['fields'])
+            except Exception as e:
+                errors.append(f'计算字段依赖无效: {e}')
 
         if errors:
             raise TemplateValidationError('; '.join(errors))

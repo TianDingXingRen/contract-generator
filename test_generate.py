@@ -8,7 +8,8 @@ from datetime import date, timedelta
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import template_def
-from app import _detect_markers, OUTPUT_FOLDER, UPLOAD_FOLDER, _create_ledger_record, _recalculate_scalar_fields
+from utils.helpers import detect_markers, create_ledger_record, recalculate_scalar_fields
+from utils.helpers import OUTPUT_FOLDER, UPLOAD_FOLDER
 
 COMPANIES = [
     {"name": "北京航天科技有限公司", "credit_code": "91110108MA01ABCD1X",
@@ -298,7 +299,7 @@ def main():
         dest = os.path.join(UPLOAD_FOLDER, stored_name)
         shutil.copy2(src_path, dest)
 
-        fields = _detect_markers(dest)
+        fields = detect_markers(dest)
         print(f"  Detected {len(fields)} field markers")
 
         tpl_data = {
@@ -322,7 +323,7 @@ def main():
             output_path = os.path.join(OUTPUT_FOLDER, f"test_{uuid.uuid4().hex[:8]}_{output_name}")
 
             values = make_values(fields, company, product, i, tpl_idx)
-            _recalculate_scalar_fields(fields, values)
+            recalculate_scalar_fields(fields, values)
 
             try:
                 doc = Document(src_path)
@@ -339,7 +340,7 @@ def main():
                                         field.get('label', ''), key)
 
                 doc.save(output_path)
-                cid = _create_ledger_record(tpl, fields, values, output_path)
+                cid = create_ledger_record(tpl, fields, values, output_path)
                 all_contracts.append({
                     'id': cid, 'tpl': tpl_label, 'company': company['name'],
                     'title': f"{product['name']}采购合同", 'amount': product['total'],

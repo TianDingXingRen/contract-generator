@@ -13,6 +13,7 @@ from docx import Document
 
 import app
 import template_def
+from utils import helpers
 
 
 def _docx_text(blob):
@@ -30,19 +31,19 @@ def _docx_text(blob):
 class AppFlowTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.old_output = app.OUTPUT_FOLDER
-        self.old_session = app.SESSION_FOLDER
-        self.old_create_ledger = app._create_ledger_record
-        app.OUTPUT_FOLDER = os.path.join(self.tmp.name, 'output')
-        app.SESSION_FOLDER = os.path.join(self.tmp.name, 'sessions')
-        os.makedirs(app.OUTPUT_FOLDER, exist_ok=True)
-        os.makedirs(app.SESSION_FOLDER, exist_ok=True)
-        app._create_ledger_record = lambda *args, **kwargs: None
+        self.old_output = helpers.OUTPUT_FOLDER
+        self.old_session = helpers.SESSION_FOLDER
+        self.old_create_ledger = helpers.create_ledger_record
+        helpers.OUTPUT_FOLDER = os.path.join(self.tmp.name, 'output')
+        helpers.SESSION_FOLDER = os.path.join(self.tmp.name, 'sessions')
+        os.makedirs(helpers.OUTPUT_FOLDER, exist_ok=True)
+        os.makedirs(helpers.SESSION_FOLDER, exist_ok=True)
+        helpers.create_ledger_record = lambda *args, **kwargs: None
 
     def tearDown(self):
-        app._create_ledger_record = self.old_create_ledger
-        app.OUTPUT_FOLDER = self.old_output
-        app.SESSION_FOLDER = self.old_session
+        helpers.create_ledger_record = self.old_create_ledger
+        helpers.OUTPUT_FOLDER = self.old_output
+        helpers.SESSION_FOLDER = self.old_session
         self.tmp.cleanup()
 
     def test_batch_generation_uses_template_path_session_fallback(self):
@@ -68,7 +69,7 @@ class AppFlowTests(unittest.TestCase):
                 form[f'field_{fid}'] = f'测试值{fid}'
 
         sid = uuid.uuid4().hex
-        app.save_session_data(sid, {
+        helpers.save_session_data(sid, {
             'template_name': tpl.name,
             'template_path': template_path,
             'stored_name': tpl.data.get('source_docx', ''),

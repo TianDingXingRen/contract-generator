@@ -145,3 +145,28 @@ def convert_docx_to_pdf(docx_path, pdf_path=None):
         pythoncom.CoUninitialize()
 
     return pdf_path
+
+
+def diagnose_environment() -> dict[str, str]:
+    """Return diagnostic info about the PDF conversion environment."""
+    info = {
+        'platform': sys.platform,
+        'python_bits': '64-bit' if sys.maxsize > 2**32 else '32-bit',
+        'python_version': sys.version.split()[0],
+    }
+    winword = _find_winword()
+    info['winword_found'] = str(winword) if winword else 'Not found'
+    try:
+        import pywin32
+        info['pywin32'] = 'installed'
+    except ImportError:
+        info['pywin32'] = 'not installed'
+    try:
+        import pythoncom
+        info['pythoncom'] = 'available'
+    except ImportError:
+        info['pythoncom'] = 'not available'
+    info['winword_paths_checked'] = ', '.join(
+        p for p in _WINWORD_PATHS if os.path.isfile(p)
+    ) or '(none found)'
+    return info

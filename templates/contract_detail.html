@@ -175,6 +175,36 @@
             </div>
         </form>
     </div>
+
+    <!-- Change History -->
+    {% if history %}
+    <div class="card bg-base-100 shadow-sm mt-4">
+        <div class="card-body p-4">
+            <h3 class="card-title text-sm mb-3">
+                <i data-lucide="history" class="w-4 h-4"></i> 变更记录（{{ history|length }} 条）
+            </h3>
+            <div class="overflow-x-auto">
+                <table class="table table-xs">
+                    <thead>
+                        <tr class="text-base-content/40">
+                            <th>时间</th><th>字段</th><th>旧值</th><th>新值</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for h in history %}
+                        <tr>
+                            <td class="text-xs whitespace-nowrap">{{ h.changed_at }}</td>
+                            <td class="text-xs">{{ h.field }}</td>
+                            <td class="text-xs text-base-content/50">{{ h.old_value or '(空)' }}</td>
+                            <td class="text-xs">{{ h.new_value or '(空)' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% endif %}
 </div>
 
 {% endblock %}

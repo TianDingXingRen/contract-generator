@@ -22,6 +22,8 @@
                     关
                 {% endif %}
             </span>
+            <span id="autostartDetail" class="hidden sm:inline text-base-content/40 max-w-28 truncate"
+                  title="{{ autostart.description or '' }}">{{ autostart.description or '' }}</span>
             {% if autostart.supported %}
                 {% if autostart.enabled %}
                 <form method="post" action="{{ url_for('autostart_disable') }}" class="contents autostart-form"
@@ -256,6 +258,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const badge = document.getElementById('autostartBadge');
     const button = document.getElementById('autostartButton');
     const error = document.getElementById('autostartError');
+    const detail = document.getElementById('autostartDetail');
     const tokenInput = form.querySelector('input[name="csrf_token"]');
 
     function setError(message) {
@@ -264,11 +267,15 @@ document.addEventListener('DOMContentLoaded', function() {
         error.classList.toggle('hidden', !message);
     }
 
-    function renderState(enabled) {
+    function renderState(enabled, description) {
         if (badge) {
             badge.textContent = enabled ? '开' : '关';
             badge.classList.toggle('badge-success', enabled);
             badge.classList.toggle('badge-ghost', !enabled);
+        }
+        if (detail && description) {
+            detail.textContent = description;
+            detail.title = description;
         }
         if (button) {
             button.textContent = enabled ? '关闭' : '开启';
@@ -305,7 +312,7 @@ document.addEventListener('DOMContentLoaded', function() {
             });
         })
         .then(function(data) {
-            renderState(!!data.enabled);
+            renderState(!!data.enabled, data.description || '');
         })
         .catch(function(err) {
             setError(err.message || '自启设置失败');

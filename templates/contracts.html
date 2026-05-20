@@ -5,18 +5,20 @@
 <div class="flex items-center justify-between mb-6">
     <div>
         <h2 class="text-2xl font-bold">合同台账</h2>
-        <p class="text-base-content/50 text-sm mt-1">查看已生成合同，维护状态和付款计划</p>
+        <p class="text-base-content/50 text-sm mt-1">共 {{ total }} 条 · 查看已生成合同，维护状态和付款计划</p>
     </div>
     <div class="flex gap-2">
         <a href="{{ url_for('index') }}" class="btn btn-ghost btn-sm">首页</a>
-        <a href="{{ url_for('payment_plan_list') }}" class="btn btn-ghost btn-sm">付款计划</a>
+        <a href="{{ url_for('contract_export', q=q, status=status) }}" class="btn btn-ghost btn-sm gap-1">
+            <i data-lucide="download" class="w-4 h-4"></i> 导出
+        </a>
         <a href="{{ url_for('list_templates') }}" class="btn btn-primary btn-sm gap-1">
             <i data-lucide="plus" class="w-4 h-4"></i> 生成合同
         </a>
     </div>
 </div>
 
-<div class="card bg-base-100 shadow-sm">
+<div class="card bg-base-100 shadow-sm" x-data="batchSelect()">
     <!-- Filter -->
     <form class="flex items-center gap-3 p-4 border-b border-base-200 flex-wrap" method="get"
           action="{{ url_for('contract_ledger') }}">
@@ -31,11 +33,35 @@
         <button type="submit" class="btn btn-ghost btn-sm">查询</button>
     </form>
 
+    <!-- Batch toolbar -->
+    <div class="flex items-center gap-2 px-4 py-2 border-b border-base-200 bg-base-200/50" x-show="selected.length > 0" x-cloak>
+        <span class="text-xs text-base-content/60" x-text="'已选 ' + selected.length + ' 项'"></span>
+        <form method="post" action="{{ url_for('contract_batch_status') }}" class="flex items-center gap-1">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="ids" :value="JSON.stringify(selected)">
+            <select name="status" class="select select-bordered select-xs">
+                <option value="">批量改状态</option>
+                <option value="draft">草稿</option>
+                <option value="signed">已签订</option>
+                <option value="active">执行中</option>
+                <option value="completed">已完成</option>
+                <option value="void">已作废</option>
+            </select>
+            <button type="submit" class="btn btn-ghost btn-xs">应用</button>
+        </form>
+        <form method="post" action="{{ url_for('contract_batch_delete') }}" x-on:submit="return confirm('确认删除选中的 ' + selected.length + ' 份合同及关联付款计划？此操作不可恢复。')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="ids" :value="JSON.stringify(selected)">
+            <button type="submit" class="btn btn-ghost btn-xs text-error">批量删除</button>
+        </form>
+    </div>
+
     <!-- Table -->
     <div class="overflow-x-auto">
         <table class="table table-zebra table-sm">
             <thead>
                 <tr>
+                    <th><input type="checkbox" x-on:change="toggleAll($el, {{ contracts|tojson }})"></th>
                     <th>合同编号</th>
                     <th>合同名称</th>
                     <th>对方单位</th>
@@ -50,6 +76,7 @@
             <tbody>
                 {% for c in contracts %}
                 <tr class="hover">
+                    <td><input type="checkbox" value="{{ c.id }}" x-model="selected"></td>
                     <td class="text-xs">{{ c.contract_no or '-' }}</td>
                     <td class="font-medium text-sm">{{ c.title }}</td>
                     <td class="text-sm">{{ c.counterparty or '-' }}</td>
@@ -88,7 +115,7 @@
                 </tr>
                 {% else %}
                 <tr>
-                    <td colspan="9" class="text-center py-12 text-base-content/40">
+                    <td colspan="10" class="text-center py-12 text-base-content/40">
                         <i data-lucide="inbox" class="w-10 h-10 mx-auto mb-2 text-base-content/20"></i>
                         还没有合同记录。生成一份合同后会自动进入台账。
                     </td>
@@ -97,6 +124,40 @@
             </tbody>
         </table>
     </div>
+
+    <!-- Pagination -->
+    {% if pages > 1 %}
+    <div class="flex items-center justify-between p-4 border-t border-base-200">
+        <span class="text-xs text-base-content/50">第 {{ page }} / {{ pages }} 页</span>
+        <div class="join">
+            {% if page > 1 %}
+            <a href="{{ url_for('contract_ledger', q=q, status=status, page=page-1) }}" class="join-item btn btn-sm">上一页</a>
+            {% endif %}
+            {% for p in range(1, pages + 1) %}
+            {% if p >= page - 2 and p <= page + 2 %}
+            <a href="{{ url_for('contract_ledger', q=q, status=status, page=p) }}"
+               class="join-item btn btn-sm {{ 'btn-active' if p == page else '' }}">{{ p }}</a>
+            {% endif %}
+            {% endfor %}
+            {% if page < pages %}
+            <a href="{{ url_for('contract_ledger', q=q, status=status, page=page+1) }}" class="join-item btn btn-sm">下一页</a>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
 </div>
 
+{% endblock %}
+
+{% block scripts %}
+<script>
+function batchSelect() {
+    return {
+        selected: [],
+        toggleAll(el, contracts) {
+            this.selected = el.checked ? contracts.map(c => c.id) : [];
+        }
+    }
+}
+</script>
 {% endblock %}

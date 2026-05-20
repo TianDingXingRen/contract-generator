@@ -39,6 +39,12 @@
             <li><a href="{{ url_for('payment_plan_list') }}" class="btn btn-ghost btn-sm">
                 <i data-lucide="calendar-days" class="w-4 h-4"></i> 付款计划
             </a></li>
+            <li><a href="{{ url_for('diagnostics') }}" class="btn btn-ghost btn-sm">
+                <i data-lucide="activity" class="w-4 h-4"></i> 诊断
+            </a></li>
+            <li><a href="{{ url_for('backups') }}" class="btn btn-ghost btn-sm">
+                <i data-lucide="database-backup" class="w-4 h-4"></i> 备份
+            </a></li>
         </ul>
     </div>
     <div class="navbar-end">
@@ -52,6 +58,8 @@
                 <li><a href="{{ url_for('list_templates') }}">生成合同</a></li>
                 <li><a href="{{ url_for('contract_ledger') }}">合同台账</a></li>
                 <li><a href="{{ url_for('payment_plan_list') }}">付款计划</a></li>
+                <li><a href="{{ url_for('diagnostics') }}">诊断</a></li>
+                <li><a href="{{ url_for('backups') }}">备份</a></li>
             </ul>
         </div>
     </div>

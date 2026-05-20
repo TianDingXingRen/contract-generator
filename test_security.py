@@ -1,9 +1,17 @@
 # -*- coding: utf-8 -*-
+import os
+import sqlite3
+import tempfile
 import unittest
 from unittest import mock
 
+from docx import Document
+
 import app
 import field_eval
+import ledger_store
+from routes import contracts_bp
+from utils import helpers
 
 
 class SecurityHardeningTests(unittest.TestCase):
@@ -11,9 +19,107 @@ class SecurityHardeningTests(unittest.TestCase):
         with self.assertRaises(field_eval.FormulaError):
             field_eval.safe_eval('9 ** 9')
 
+    def test_validate_formula_rejects_power_operator(self):
+        with self.assertRaises(field_eval.FormulaError):
+            field_eval.validate_formula('9 ** 9')
+
+    def test_calculated_field_rejects_missing_dependency(self):
+        fields = [{
+            'key': 'total',
+            'label': '合计',
+            'field_type': 'calculated',
+            'formula': 'qty * price',
+        }]
+        with self.assertRaises(field_eval.FormulaError):
+            field_eval.sort_fields_by_dependency(fields)
+
     def test_formula_rejects_overlong_expression(self):
         with self.assertRaises(field_eval.FormulaError):
             field_eval.safe_eval('1+' * 300 + '1')
+
+    def test_payment_plan_update_is_scoped_to_contract(self):
+        old_data_dir = ledger_store.DATA_DIR
+        old_db_path = ledger_store.DB_PATH
+        self.addCleanup(setattr, ledger_store, 'DATA_DIR', old_data_dir)
+        self.addCleanup(setattr, ledger_store, 'DB_PATH', old_db_path)
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_store.DATA_DIR = tmp
+            ledger_store.DB_PATH = os.path.join(tmp, 'contracts.db')
+            ledger_store.init_db()
+            contract_a = ledger_store.create_contract({'title': 'A'}, {}, os.path.join(tmp, 'a.docx'))
+            contract_b = ledger_store.create_contract({'title': 'B'}, {}, os.path.join(tmp, 'b.docx'))
+            plan_id = ledger_store.insert_payment_plan(contract_a, {'phase_name': '首付款'})
+
+            self.assertEqual(
+                ledger_store.update_payment_plan(plan_id, {'phase_name': '错误修改'}, contract_id=contract_b),
+                0,
+            )
+            self.assertEqual(
+                ledger_store.update_payment_plan(plan_id, {'phase_name': '正确修改'}, contract_id=contract_a),
+                1,
+            )
+            plan = ledger_store.list_payment_plans(contract_id=contract_a)[0]
+            self.assertEqual(plan['phase_name'], '正确修改')
+
+    def test_database_rejects_invalid_status_and_orphan_payment(self):
+        old_data_dir = ledger_store.DATA_DIR
+        old_db_path = ledger_store.DB_PATH
+        self.addCleanup(setattr, ledger_store, 'DATA_DIR', old_data_dir)
+        self.addCleanup(setattr, ledger_store, 'DB_PATH', old_db_path)
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_store.DATA_DIR = tmp
+            ledger_store.DB_PATH = os.path.join(tmp, 'contracts.db')
+            ledger_store.init_db()
+            with self.assertRaises(ValueError):
+                ledger_store.create_contract({'title': 'A', 'status': 'bad'}, {}, os.path.join(tmp, 'a.docx'))
+            with self.assertRaises(sqlite3.IntegrityError):
+                ledger_store.insert_payment_plan(9999, {'phase_name': '孤立计划'})
+
+    def test_template_source_binding_preflight_reports_missing_placeholder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            docx_path = os.path.join(tmp, 'source.docx')
+            doc = Document()
+            doc.add_paragraph('甲方：{甲方}')
+            doc.save(docx_path)
+            errors = helpers.validate_template_source_bindings([
+                {
+                    'key': 'party_b',
+                    'label': '乙方',
+                    'field_type': 'text',
+                    'location': {'type': 'paragraph', 'body_index': 0, 'placeholder': '{乙方}'},
+                }
+            ], docx_path)
+            self.assertTrue(errors)
+            self.assertIn('乙方', errors[0])
+
+    def test_pdf_download_sanitizes_contract_number_path(self):
+        old_output = helpers.OUTPUT_FOLDER
+        self.addCleanup(setattr, helpers, 'OUTPUT_FOLDER', old_output)
+        with tempfile.TemporaryDirectory() as tmp:
+            helpers.OUTPUT_FOLDER = tmp
+            docx_path = os.path.join(tmp, 'source.docx')
+            with open(docx_path, 'wb') as f:
+                f.write(b'docx')
+            written_paths = []
+
+            def fake_convert(_docx_path, pdf_path):
+                written_paths.append(pdf_path)
+                with open(pdf_path, 'wb') as f:
+                    f.write(b'%PDF-1.4\n')
+
+            contract = {'docx_path': docx_path, 'contract_no': '..\\outside/name'}
+            with mock.patch.object(ledger_store, 'get_contract', return_value=contract), \
+                    mock.patch.object(contracts_bp.pdf_exporter, 'convert_docx_to_pdf', side_effect=fake_convert):
+                with app.app.test_client() as client:
+                    response = client.get('/contracts/1/download-pdf')
+                    try:
+                        self.assertEqual(response.status_code, 200)
+                    finally:
+                        response.close()
+
+            self.assertEqual(len(written_paths), 1)
+            self.assertTrue(helpers.path_within(tmp, written_paths[0]))
+            self.assertNotIn('..', os.path.basename(written_paths[0]))
 
     def test_post_without_csrf_is_rejected(self):
         with app.app.test_client() as client:
@@ -43,13 +149,35 @@ class SecurityHardeningTests(unittest.TestCase):
 
     def test_enable_autostart_registers_current_app_command(self):
         completed = mock.Mock(returncode=0, stdout='', stderr='')
-        with mock.patch.object(app.os, 'name', 'nt'), mock.patch.object(app, '_run_powershell', return_value=completed) as run:
-            app._enable_autostart()
+        with mock.patch.object(os, 'name', 'nt'), mock.patch.object(helpers, '_run_powershell', return_value=completed) as run:
+            helpers.enable_autostart()
 
         script = run.call_args.args[0]
         self.assertIn('New-ScheduledTaskAction', script)
         self.assertIn('Register-ScheduledTask', script)
         self.assertIn('--no-browser', script)
+
+    def test_autostart_disabled_task_is_not_enabled(self):
+        helpers._autostart_cache = None
+        completed = mock.Mock(returncode=0, stdout='Disabled\n', stderr='')
+        with mock.patch.object(os, 'name', 'nt'), \
+                mock.patch.object(helpers, '_run_powershell', return_value=completed), \
+                mock.patch.object(helpers, '_startup_launcher_path', return_value='Z:\\missing.vbs'):
+            status = helpers.autostart_status()
+        self.assertFalse(status['enabled'])
+        self.assertEqual(status['task_state'], 'Disabled')
+
+    def test_diagnostics_routes_load(self):
+        with app.app.test_client() as client:
+            html_response = client.get('/diagnostics')
+            json_response = client.get('/api/diagnostics')
+            try:
+                self.assertEqual(html_response.status_code, 200)
+                self.assertEqual(json_response.status_code, 200)
+                self.assertIn('autostart', json_response.get_json())
+            finally:
+                html_response.close()
+                json_response.close()
 
 
 if __name__ == '__main__':

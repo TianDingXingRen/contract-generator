@@ -89,6 +89,51 @@ class _EvalVisitor(ast.NodeVisitor):
             raise FormulaError(f'不支持的表达式: {type(node).__name__}')
 
 
+class _ValidateVisitor(ast.NodeVisitor):
+    """Validate formula syntax without requiring variable values."""
+
+    def visit_Expression(self, node):
+        self.visit(node.body)
+
+    def visit_Constant(self, node):
+        if not isinstance(node.value, (int, float)) or isinstance(node.value, bool):
+            raise FormulaError('公式只允许数字常量')
+
+    def visit_BinOp(self, node):
+        if type(node.op) not in _SAFE_OPS:
+            raise FormulaError(f'不支持的运算符: {type(node.op).__name__}')
+        self.visit(node.left)
+        self.visit(node.right)
+
+    def visit_UnaryOp(self, node):
+        if type(node.op) not in _SAFE_OPS:
+            raise FormulaError(f'不支持的运算符: {type(node.op).__name__}')
+        self.visit(node.operand)
+
+    def visit_Name(self, node):
+        return None
+
+    def visit_Call(self, node):
+        func_name = node.func.id if isinstance(node.func, ast.Name) else ''
+        if func_name not in _SAFE_FUNCS:
+            raise FormulaError(f'不支持的函数: {func_name}')
+        if node.keywords:
+            raise FormulaError('函数不支持关键字参数')
+        if len(node.args) > MAX_FUNC_ARGS:
+            raise FormulaError('函数参数过多')
+        for arg in node.args:
+            self.visit(arg)
+
+    def visit_List(self, node):
+        if len(node.elts) > MAX_LIST_ITEMS:
+            raise FormulaError('列表元素过多')
+        for item in node.elts:
+            self.visit(item)
+
+    def generic_visit(self, node):
+        raise FormulaError(f'不支持的表达式: {type(node).__name__}')
+
+
 def _checked_number(value):
     try:
         number = float(value)
@@ -116,7 +161,7 @@ def _parse_formula(expr):
 def validate_formula(expr):
     if not expr or not str(expr).strip():
         return True
-    _parse_formula(expr)
+    _ValidateVisitor().visit(_parse_formula(expr))
     return True
 
 
@@ -205,6 +250,7 @@ def sort_fields_by_dependency(fields):
 
     # 构建依赖图
     calc_by_key = {f['key']: f for f in fields if f.get('key')}
+    all_keys = set(calc_by_key)
     resolved = {f['key'] for f in input_fields if f.get('key')}
     ordered_calcs = []
     remaining = list(calc_fields)
@@ -228,8 +274,17 @@ def sort_fields_by_dependency(fields):
         if not newly_resolved:
             break  # 无法继续解析
 
-    # 未解析的追加到末尾
-    ordered_calcs.extend(remaining)
+    if remaining:
+        problem_parts = []
+        for f in remaining:
+            deps = _get_calc_deps(f)
+            missing = sorted(d for d in deps if d not in all_keys)
+            name = f.get('label') or f.get('key') or '未命名字段'
+            if missing:
+                problem_parts.append(f'{name} 缺少依赖: {", ".join(missing)}')
+            else:
+                problem_parts.append(f'{name} 存在循环依赖')
+        raise FormulaError('；'.join(problem_parts))
     return input_fields + ordered_calcs
 
 
@@ -238,13 +293,11 @@ def _get_calc_deps(field):
     formula = field.get('formula', '')
     # 从公式中提取变量名 (不含 SUM() 等函数名)
     deps = set()
-    try:
-        tree = _parse_formula(formula)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name) and node.id not in _SAFE_FUNCS:
-                deps.add(node.id)
-    except FormulaError:
-        pass
+    tree = _parse_formula(formula)
+    _ValidateVisitor().visit(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id not in _SAFE_FUNCS:
+            deps.add(node.id)
     field_deps = field.get('depends_on', [])
     deps.update(field_deps)
     return deps

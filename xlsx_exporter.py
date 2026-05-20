@@ -185,3 +185,51 @@ def _app_xml():
             xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
   <Application>合同生成工具</Application>
 </Properties>'''
+
+
+def export_contracts(path, contracts, title='合同台账'):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    table = _build_contract_table(contracts)
+    sheet_xml = _sheet_xml(title, table)
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr('[Content_Types].xml', _content_types())
+        zf.writestr('_rels/.rels', _root_rels())
+        zf.writestr('docProps/core.xml', _core_xml(title))
+        zf.writestr('docProps/app.xml', _app_xml())
+        zf.writestr('xl/workbook.xml',
+            _workbook_xml().replace('下月付款计划', title))
+        zf.writestr('xl/_rels/workbook.xml.rels', _workbook_rels())
+        zf.writestr('xl/styles.xml', _styles_xml())
+        zf.writestr('xl/worksheets/sheet1.xml', sheet_xml)
+    return path
+
+
+def _build_contract_table(contracts):
+    headers = [
+        '序号', '合同编号', '合同名称', '对方单位', '金额',
+        '签订日期', '负责人', '状态', '创建时间', '付款计划数',
+    ]
+    status_labels = {
+        'draft': '草稿', 'signed': '已签订', 'active': '执行中',
+        'completed': '已完成', 'void': '已作废',
+    }
+    table = [headers]
+    total_amount = 0
+    for idx, c in enumerate(contracts, 1):
+        amount = _num(c.get('amount'))
+        total_amount += amount
+        table.append([
+            idx,
+            c.get('contract_no') or '',
+            c.get('title') or '',
+            c.get('counterparty') or '',
+            amount,
+            c.get('sign_date') or '',
+            c.get('owner') or '',
+            status_labels.get(c.get('status'), c.get('status', '')),
+            (c.get('created_at') or '')[:10],
+            c.get('plan_count', 0),
+        ])
+    table.append([])
+    table.append(['合计', '', '', '', round(total_amount, 2), '', '', '', '', ''])
+    return table
