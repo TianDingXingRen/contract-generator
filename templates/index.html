@@ -2,10 +2,50 @@
 {% block title %}合同管理工具 - 首页{% endblock %}
 {% block content %}
 
+<div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-3">
+    <div>
+        <h2 class="text-2xl font-bold leading-tight">工作台</h2>
+        <p class="text-xs text-base-content/50 mt-1">{{ today.strftime('%Y-%m-%d') }} · 合同与付款计划概览</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 lg:justify-end">
+        <div class="inline-flex items-center gap-1.5 rounded-lg bg-base-100 border border-base-300 px-2 py-1 shadow-sm text-xs"
+             id="autostartControl">
+            <i data-lucide="power" class="w-3.5 h-3.5 text-accent"></i>
+            <span class="text-base-content/50">自启</span>
+            <span id="autostartBadge"
+                  class="badge badge-xs {{ 'badge-success' if autostart.enabled else 'badge-ghost' }}">
+                {% if not autostart.supported %}
+                    不支持
+                {% elif autostart.enabled %}
+                    开
+                {% else %}
+                    关
+                {% endif %}
+            </span>
+            {% if autostart.supported %}
+                {% if autostart.enabled %}
+                <form method="post" action="{{ url_for('autostart_disable') }}" class="contents autostart-form"
+                      data-next-action="{{ url_for('autostart_enable') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" id="autostartButton" class="btn btn-ghost btn-xs min-h-6 h-6 px-2">关闭</button>
+                </form>
+                {% else %}
+                <form method="post" action="{{ url_for('autostart_enable') }}" class="contents autostart-form"
+                      data-next-action="{{ url_for('autostart_disable') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" id="autostartButton" class="btn btn-primary btn-xs min-h-6 h-6 px-2">开启</button>
+                </form>
+                {% endif %}
+            {% endif %}
+            <span id="autostartError" class="hidden text-error max-w-40 truncate"></span>
+        </div>
+    </div>
+</div>
+
 <!-- Stats Row -->
-<div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 mb-6">
+<div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-2.5 mb-3">
     <div class="stats bg-base-100 shadow-sm rounded-box">
-        <div class="stat py-3 px-4">
+        <div class="stat py-2.5 px-4">
             <div class="stat-title text-xs">合同总数</div>
             <div class="stat-value text-2xl">{{ contract_stats.total }}</div>
         </div>
@@ -13,7 +53,7 @@
     {% for status_key in ['draft','signed','active','completed','void'] %}
     {% set s = contract_stats.by_status.get(status_key, {}) %}
     <div class="stats bg-base-100 shadow-sm rounded-box">
-        <div class="stat py-3 px-4">
+        <div class="stat py-2.5 px-4">
             <div class="stat-title text-xs">{{ status_labels.get(status_key, status_key) }}</div>
             <div class="stat-value text-2xl {{ 'text-warning' if status_key == 'draft' else 'text-success' if status_key in ('signed','active') else 'text-info' if status_key == 'completed' else '' }}">
                 {{ s.get('count', 0) }}
@@ -23,11 +63,18 @@
     {% endfor %}
 </div>
 
+{% if autostart_error %}
+<div class="alert alert-error shadow-sm mb-4">
+    <i data-lucide="alert-circle" class="w-4 h-4"></i>
+    <span>{{ autostart_error }}</span>
+</div>
+{% endif %}
+
 <!-- Payment Overview -->
-<div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+<div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
     <!-- Due/Paid/Unpaid -->
     <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-5">
+        <div class="card-body p-4">
             <h3 class="card-title text-sm mb-3">
                 <i data-lucide="banknote" class="w-4 h-4"></i> 付款概览
             </h3>
@@ -65,7 +112,7 @@
 
     <!-- This Month -->
     <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-5">
+        <div class="card-body p-4">
             <h3 class="card-title text-sm mb-3">
                 <i data-lucide="calendar" class="w-4 h-4"></i> 本月应付款（{{ today.month }}月）
             </h3>
@@ -78,7 +125,7 @@
 
     <!-- Next Month -->
     <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-5">
+        <div class="card-body p-4">
             <h3 class="card-title text-sm mb-3">
                 <i data-lucide="calendar-days" class="w-4 h-4"></i> 下月应付款
             </h3>
@@ -92,8 +139,8 @@
 
 <!-- Due Soon Alerts -->
 {% if due_soon %}
-<div class="card bg-warning/10 border border-warning/30 shadow-sm mb-6">
-    <div class="card-body p-4">
+<div class="card bg-warning/10 border border-warning/30 shadow-sm mb-3">
+    <div class="card-body p-3">
         <div class="flex items-center gap-2 mb-2">
             <i data-lucide="alert-triangle" class="w-5 h-5 text-warning"></i>
             <h3 class="font-semibold text-sm">即将到期提醒</h3>
@@ -131,10 +178,10 @@
 {% endif %}
 
 <!-- Recent Contracts & Templates -->
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
     <!-- Recent Contracts -->
     <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-5">
+        <div class="card-body p-4">
             <div class="flex items-center justify-between mb-3">
                 <h3 class="card-title text-sm">
                     <i data-lucide="book-open" class="w-4 h-4"></i> 最近合同
@@ -145,7 +192,7 @@
             <div class="flex flex-col gap-2">
                 {% for c in recent_contracts %}
                 <a href="{{ url_for('contract_detail', contract_id=c.id) }}"
-                   class="flex items-center gap-3 p-2 rounded-lg hover:bg-base-200 transition-colors">
+                   class="flex items-center gap-3 p-1.5 rounded-lg hover:bg-base-200 transition-colors">
                     <div class="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
                         <i data-lucide="file-text" class="w-4 h-4 text-primary"></i>
                     </div>
@@ -168,7 +215,7 @@
 
     <!-- Recent Templates -->
     <div class="card bg-base-100 shadow-sm">
-        <div class="card-body p-5">
+        <div class="card-body p-4">
             <div class="flex items-center justify-between mb-3">
                 <h3 class="card-title text-sm">
                     <i data-lucide="pen-line" class="w-4 h-4"></i> 最近模板
@@ -179,7 +226,7 @@
             <div class="flex flex-col gap-2">
                 {% for tpl in recent_templates %}
                 <a href="{{ url_for('template_editor', name=tpl.filename) }}"
-                   class="flex items-center gap-3 p-2 rounded-lg hover:bg-base-200 transition-colors group">
+                   class="flex items-center gap-3 p-1.5 rounded-lg hover:bg-base-200 transition-colors group">
                     <div class="w-8 h-8 rounded-lg bg-info/10 flex items-center justify-center flex-shrink-0">
                         <i data-lucide="layout-grid" class="w-4 h-4 text-info"></i>
                     </div>
@@ -198,64 +245,78 @@
     </div>
 </div>
 
-<!-- Feature Cards -->
-<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-    <a href="{{ url_for('create_template') }}"
-       class="card bg-base-100 shadow-sm hover:shadow-md transition-all hover:-translate-y-1">
-        <div class="card-body">
-            <div class="flex items-start gap-4">
-                <div class="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
-                    <i data-lucide="pen-line" class="w-5 h-5 text-primary"></i>
-                </div>
-                <div class="flex-1">
-                    <h2 class="font-semibold">编制模板</h2>
-                    <p class="text-base-content/50 text-sm">手工定义合同模板字段，或上传 .docx 自动识别标记。</p>
-                </div>
-            </div>
-        </div>
-    </a>
-    <a href="{{ url_for('list_templates') }}"
-       class="card bg-base-100 shadow-sm hover:shadow-md transition-all hover:-translate-y-1">
-        <div class="card-body">
-            <div class="flex items-start gap-4">
-                <div class="w-10 h-10 rounded-xl bg-info/10 flex items-center justify-center flex-shrink-0">
-                    <i data-lucide="layout-grid" class="w-5 h-5 text-info"></i>
-                </div>
-                <div class="flex-1">
-                    <h2 class="font-semibold">生成合同</h2>
-                    <p class="text-base-content/50 text-sm">选择模板填写字段，一键生成 .docx 合同文档。</p>
-                </div>
-            </div>
-        </div>
-    </a>
-    <a href="{{ url_for('contract_ledger') }}"
-       class="card bg-base-100 shadow-sm hover:shadow-md transition-all hover:-translate-y-1">
-        <div class="card-body">
-            <div class="flex items-start gap-4">
-                <div class="w-10 h-10 rounded-xl bg-success/10 flex items-center justify-center flex-shrink-0">
-                    <i data-lucide="book-open" class="w-5 h-5 text-success"></i>
-                </div>
-                <div class="flex-1">
-                    <h2 class="font-semibold">合同台账</h2>
-                    <p class="text-base-content/50 text-sm">查看和管理已生成合同，维护状态、编号和附件。</p>
-                </div>
-            </div>
-        </div>
-    </a>
-    <a href="{{ url_for('payment_plan_list') }}"
-       class="card bg-base-100 shadow-sm hover:shadow-md transition-all hover:-translate-y-1">
-        <div class="card-body">
-            <div class="flex items-start gap-4">
-                <div class="w-10 h-10 rounded-xl bg-warning/10 flex items-center justify-center flex-shrink-0">
-                    <i data-lucide="calendar-days" class="w-5 h-5 text-warning"></i>
-                </div>
-                <div class="flex-1">
-                    <h2 class="font-semibold">付款计划</h2>
-                    <p class="text-base-content/50 text-sm">跟踪付款进度，确认付款节点，导出 Excel 报表。</p>
-                </div>
-            </div>
-        </div>
-    </a>
-</div>
+{% endblock %}
 
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const form = document.querySelector('.autostart-form');
+    if (!form) return;
+
+    const badge = document.getElementById('autostartBadge');
+    const button = document.getElementById('autostartButton');
+    const error = document.getElementById('autostartError');
+    const tokenInput = form.querySelector('input[name="csrf_token"]');
+
+    function setError(message) {
+        if (!error) return;
+        error.textContent = message || '';
+        error.classList.toggle('hidden', !message);
+    }
+
+    function renderState(enabled) {
+        if (badge) {
+            badge.textContent = enabled ? '开' : '关';
+            badge.classList.toggle('badge-success', enabled);
+            badge.classList.toggle('badge-ghost', !enabled);
+        }
+        if (button) {
+            button.textContent = enabled ? '关闭' : '开启';
+            button.classList.toggle('btn-primary', !enabled);
+            button.classList.toggle('btn-ghost', enabled);
+        }
+        form.action = enabled ? "{{ url_for('autostart_disable') }}" : "{{ url_for('autostart_enable') }}";
+    }
+
+    form.addEventListener('submit', function(event) {
+        event.preventDefault();
+        setError('');
+        if (button) {
+            button.disabled = true;
+            button.dataset.originalText = button.textContent;
+            button.textContent = '...';
+        }
+
+        fetch(form.action, {
+            method: 'POST',
+            headers: {
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-Token': tokenInput ? tokenInput.value : '',
+                'Accept': 'application/json'
+            },
+            body: new FormData(form)
+        })
+        .then(function(response) {
+            return response.json().then(function(data) {
+                if (!response.ok || !data.success) {
+                    throw new Error(data.message || '自启设置失败');
+                }
+                return data;
+            });
+        })
+        .then(function(data) {
+            renderState(!!data.enabled);
+        })
+        .catch(function(err) {
+            setError(err.message || '自启设置失败');
+            if (button && button.dataset.originalText) {
+                button.textContent = button.dataset.originalText;
+            }
+        })
+        .finally(function() {
+            if (button) button.disabled = false;
+        });
+    });
+});
+</script>
 {% endblock %}

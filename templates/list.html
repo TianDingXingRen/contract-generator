@@ -36,6 +36,7 @@
                    class="btn btn-primary btn-sm flex-1">填写合同</a>
                 <form method="post" action="{{ url_for('template_delete', filename=tpl.filename) }}"
                       onsubmit="return confirm('确定删除模板「{{ tpl.name }}」？')" class="contents">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn btn-ghost btn-sm text-error">删除</button>
                 </form>
                 <a href="{{ url_for('template_versions', name=tpl.filename) }}" class="btn btn-ghost btn-xs text-base-content/50 ml-auto">

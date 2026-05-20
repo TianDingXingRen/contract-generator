@@ -22,11 +22,11 @@ APP_FILES = [
     'template_def.py',
     'xlsx_exporter.py',
     'requirements.txt',
+    'setup_autostart.ps1',
+    'setup_autostart_remove.ps1',
 ]
 
-TEMPLATE_INCLUDE = {
-    '订货合同模板.contract-template',
-}
+TEMPLATE_INCLUDE = set()  # include all templates
 
 
 def copy_file(src, dst):
@@ -48,8 +48,7 @@ def valid_templates():
         try:
             with path.open('r', encoding='utf-8') as f:
                 data = json.load(f)
-            if data.get('source_docx'):
-                result.append((path, data))
+            result.append((path, data))
         except Exception:
             print(f'SKIP invalid template: {path.name}')
     return result

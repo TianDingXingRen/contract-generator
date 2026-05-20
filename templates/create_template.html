@@ -28,6 +28,7 @@
                 <div class="text-xs text-success-content/70">已识别 <strong>{{ detected_fields|length }}</strong> 个标记字段</div>
             </div>
             <form method="post" action="{{ url_for('upload_style') }}" enctype="multipart/form-data" class="contents">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="file" name="file" accept=".docx" class="hidden" id="reUploadInput"
                        onchange="this.form.submit()">
                 <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('reUploadInput').click()">
@@ -38,6 +39,7 @@
         {% else %}
         <form method="post" action="{{ url_for('upload_style') }}" enctype="multipart/form-data" id="uploadForm"
               onsubmit="return onUploadSubmit()">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="upload-zone border-2 border-dashed border-base-300 rounded-xl p-10 text-center cursor-pointer
                         hover:border-primary hover:bg-primary/5 transition-all" id="dropZone"
                  onclick="document.getElementById('fileInput').click()">
@@ -60,6 +62,7 @@
 
 <!-- Field Builder -->
 <form id="templateForm" action="{{ url_for('template_manual_save') }}" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="stored_name" value="{{ stored_name or '' }}">
 
     <div class="card bg-base-100 shadow-sm">
@@ -185,7 +188,7 @@
                     </div>
                 </div>
 
-                <div class="type-config type-config-calculated" id="config_calc_${idx}"
+                <div class="type-config type-config-calculated" id="config_calculated_${idx}"
                      style="display: ${data.field_type === 'calculated' ? 'block' : 'none'}">
                     <div class="config-row flex items-center gap-3 mb-3">
                         <label class="text-xs text-base-content/60 w-12">公式：</label>

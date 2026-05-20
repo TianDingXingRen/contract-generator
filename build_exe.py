@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 RES_DIR = ROOT / 'build' / 'exe_resources'
-TEMPLATE_INCLUDE = {'订货合同模板.contract-template'}
+TEMPLATE_INCLUDE = set()  # include all templates
 EXE_NAME = 'ContractLedgerTool'
 
 
@@ -41,7 +41,7 @@ def prepare_resources():
     copied_uploads = set()
     copied_templates = []
     for tpl_path in sorted((ROOT / 'templates').glob('*.contract-template')):
-        if tpl_path.name not in TEMPLATE_INCLUDE:
+        if TEMPLATE_INCLUDE and tpl_path.name not in TEMPLATE_INCLUDE:
             continue
         with tpl_path.open('r', encoding='utf-8') as f:
             data = json.load(f)

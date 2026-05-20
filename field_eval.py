@@ -1,9 +1,10 @@
 """计算字段公式求值模块
 
-使用 ast.parse 白名单安全求值，支持 + - * / 四则运算和 SUM 聚合。
+使用 ast.parse 白名单安全求值，支持 + - * / 四则运算和常用聚合。
 """
 
 import ast
+import math
 import operator
 import re
 
@@ -13,10 +14,15 @@ _SAFE_OPS = {
     ast.Sub: operator.sub,
     ast.Mult: operator.mul,
     ast.Div: operator.truediv,
-    ast.Pow: operator.pow,
     ast.USub: operator.neg,
     ast.UAdd: operator.pos,
 }
+_SAFE_FUNCS = {'SUM', 'AVG', 'MAX', 'MIN', 'COUNT'}
+MAX_FORMULA_LENGTH = 500
+MAX_AST_NODES = 100
+MAX_FUNC_ARGS = 100
+MAX_LIST_ITEMS = 100
+MAX_ABS_NUMBER = 1_000_000_000_000
 
 
 class FormulaError(ValueError):
@@ -34,45 +40,84 @@ class _EvalVisitor(ast.NodeVisitor):
         if isinstance(node, ast.Expression):
             return self.visit(node.body)
         elif isinstance(node, ast.Constant):
-            return node.value
+            if not isinstance(node.value, (int, float)) or isinstance(node.value, bool):
+                raise FormulaError('公式只允许数字常量')
+            return _checked_number(node.value)
         elif isinstance(node, ast.BinOp):
             op = _SAFE_OPS.get(type(node.op))
             if op is None:
                 raise FormulaError(f'不支持的运算符: {type(node.op).__name__}')
-            return op(self.visit(node.left), self.visit(node.right))
+            return _checked_number(op(self.visit(node.left), self.visit(node.right)))
         elif isinstance(node, ast.UnaryOp):
             op = _SAFE_OPS.get(type(node.op))
             if op is None:
                 raise FormulaError(f'不支持的运算符: {type(node.op).__name__}')
-            return op(self.visit(node.operand))
+            return _checked_number(op(self.visit(node.operand)))
         elif isinstance(node, ast.Name):
             if node.id in self.context:
                 val = self.context[node.id]
                 try:
-                    return float(val)
+                    return _checked_number(float(val))
                 except (ValueError, TypeError):
                     return 0
             raise FormulaError(f'未找到变量: {node.id}')
         elif isinstance(node, ast.Call):
             func_name = node.func.id if isinstance(node.func, ast.Name) else ''
+            if func_name not in _SAFE_FUNCS:
+                raise FormulaError(f'不支持的函数: {func_name}')
+            if node.keywords:
+                raise FormulaError('函数不支持关键字参数')
+            if len(node.args) > MAX_FUNC_ARGS:
+                raise FormulaError('函数参数过多')
             args = [self.visit(a) for a in node.args]
 
             if func_name == 'SUM':
-                return sum(args)
+                return _checked_number(sum(args))
             elif func_name == 'AVG':
-                return sum(args) / len(args) if args else 0
+                return _checked_number(sum(args) / len(args) if args else 0)
             elif func_name == 'MAX':
                 return max(args) if args else 0
             elif func_name == 'MIN':
                 return min(args) if args else 0
             elif func_name == 'COUNT':
                 return len(args)
-            else:
-                raise FormulaError(f'不支持的函数: {func_name}')
         elif isinstance(node, ast.List):
+            if len(node.elts) > MAX_LIST_ITEMS:
+                raise FormulaError('列表元素过多')
             return [self.visit(el) for el in node.elts]
         else:
             raise FormulaError(f'不支持的表达式: {type(node).__name__}')
+
+
+def _checked_number(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise FormulaError('公式结果不是数字')
+    if not math.isfinite(number) or abs(number) > MAX_ABS_NUMBER:
+        raise FormulaError('公式数值超出允许范围')
+    return number
+
+
+def _parse_formula(expr):
+    text = str(expr or '').strip()
+    if len(text) > MAX_FORMULA_LENGTH:
+        raise FormulaError('公式过长')
+    try:
+        tree = ast.parse(text, mode='eval')
+    except SyntaxError as e:
+        raise FormulaError(f'公式语法错误: {e}')
+    nodes = list(ast.walk(tree))
+    if len(nodes) > MAX_AST_NODES:
+        raise FormulaError('公式过于复杂')
+    return tree
+
+
+def validate_formula(expr):
+    if not expr or not str(expr).strip():
+        return True
+    _parse_formula(expr)
+    return True
 
 
 def safe_eval(expr, context=None):
@@ -101,12 +146,10 @@ def safe_eval(expr, context=None):
         return 0
 
     try:
-        tree = ast.parse(expr.strip(), mode='eval')
+        tree = _parse_formula(expr)
         visitor = _EvalVisitor(context)
         result = visitor.visit(tree)
-        return result
-    except SyntaxError as e:
-        raise FormulaError(f'公式语法错误: {e}')
+        return _checked_number(result)
     except FormulaError:
         raise
     except Exception as e:
@@ -196,11 +239,11 @@ def _get_calc_deps(field):
     # 从公式中提取变量名 (不含 SUM() 等函数名)
     deps = set()
     try:
-        tree = ast.parse(formula, mode='eval')
+        tree = _parse_formula(formula)
         for node in ast.walk(tree):
-            if isinstance(node, ast.Name) and node.id not in ('SUM', 'AVG', 'MAX', 'MIN', 'COUNT'):
+            if isinstance(node, ast.Name) and node.id not in _SAFE_FUNCS:
                 deps.add(node.id)
-    except SyntaxError:
+    except FormulaError:
         pass
     field_deps = field.get('depends_on', [])
     deps.update(field_deps)

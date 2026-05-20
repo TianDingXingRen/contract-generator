@@ -31,6 +31,7 @@
             <h3 class="card-title text-base">台账信息</h3>
         </div>
         <form method="post" action="{{ url_for('contract_update', contract_id=contract.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
                 <label class="form-control">
                     <span class="label-text text-xs text-base-content/60 pb-1">合同编号</span>
@@ -83,11 +84,13 @@
                 <p class="text-xs text-base-content/50 mt-1">自动抓取结果默认"待确认"。已确认且未付清的记录会出现在下月导出中。</p>
             </div>
             <form method="post" action="{{ url_for('payment_plans_confirm_all', contract_id=contract.id) }}" class="contents">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-ghost btn-sm" title="仅批量确认有金额且有日期或触发条件、置信度不是低的记录">确认完整项</button>
             </form>
         </div>
 
         <form method="post" action="{{ url_for('payment_plans_save', contract_id=contract.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="plan_count" id="plan_count" value="{{ plans|length }}">
             <div class="overflow-x-auto border border-base-200 rounded-lg">
                 <table class="table table-sm payment-edit-table">

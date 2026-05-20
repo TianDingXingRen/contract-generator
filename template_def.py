@@ -177,8 +177,25 @@ def delete_template(filename):
 VERSIONS_DIR = 'versions'
 
 
+def _safe_template_stem(template_name):
+    safe = re.sub(r'[^\w一-鿿.-]', '_', str(template_name or ''))
+    safe = safe.strip(' .')
+    if not safe or safe in {'.', '..'}:
+        raise ValueError('模板名称无效')
+    return safe
+
+
+def _path_within(root, path):
+    root_abs = os.path.abspath(root)
+    path_abs = os.path.abspath(path)
+    try:
+        return os.path.commonpath([root_abs, path_abs]) == root_abs
+    except ValueError:
+        return False
+
+
 def _versions_dir(template_name):
-    safe = re.sub(r'[^\w一-鿿.-]', '_', template_name)
+    safe = _safe_template_stem(template_name)
     return os.path.join(TEMPLATES_DIR, VERSIONS_DIR, safe)
 
 
@@ -202,7 +219,10 @@ def _backup_before_save(path):
 
 def list_versions(template_name):
     """列出模板的所有历史版本"""
-    vdir = _versions_dir(template_name)
+    try:
+        vdir = _versions_dir(template_name)
+    except ValueError:
+        return []
     if not os.path.isdir(vdir):
         return []
     versions = []
@@ -229,10 +249,16 @@ def list_versions(template_name):
 def restore_version(template_name, version_filename):
     """恢复某个历史版本（当前版本也会被备份）"""
     vdir = _versions_dir(template_name)
-    src = os.path.join(vdir, version_filename)
-    if not os.path.exists(src):
+    version_filename = os.path.basename(version_filename or '')
+    if not version_filename.endswith('.contract-template'):
         raise FileNotFoundError(f'版本文件不存在: {version_filename}')
-    main_path = os.path.join(TEMPLATES_DIR, f'{template_name}.contract-template')
+    src = os.path.abspath(os.path.join(vdir, version_filename))
+    if not _path_within(vdir, src) or not os.path.exists(src):
+        raise FileNotFoundError(f'版本文件不存在: {version_filename}')
+    safe_name = _safe_template_stem(template_name)
+    main_path = os.path.abspath(os.path.join(TEMPLATES_DIR, f'{safe_name}.contract-template'))
+    if not _path_within(TEMPLATES_DIR, main_path):
+        raise FileNotFoundError(f'模板文件不存在: {template_name}')
     if os.path.exists(main_path):
         before_restore = os.path.join(vdir,
             datetime.now().strftime('%Y%m%d_%H%M%S') + '_before_restore.contract-template')

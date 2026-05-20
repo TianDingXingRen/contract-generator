@@ -10,10 +10,11 @@ import traceback
 import argparse
 import threading
 import webbrowser
+import subprocess
 from datetime import date, datetime, timedelta
 from flask import (
     Flask, render_template, request, redirect,
-    url_for, send_file, session, jsonify
+    url_for, send_file, session, jsonify, abort
 )
 import template_def
 import docx_builder
@@ -43,6 +44,7 @@ app = Flask(
     static_folder=os.path.join(RESOURCE_DIR, 'static'),
 )
 app.secret_key = os.environ.get('CONTRACT_TOOL_SECRET_KEY') or os.urandom(24).hex()
+app.config['SESSION_COOKIE_SAMESITE'] = 'Strict'
 
 UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
 OUTPUT_FOLDER = os.path.join(BASE_DIR, 'output')
@@ -107,6 +109,16 @@ CONFIDENCE_LABELS = {
     'low': '低',
 }
 
+MAX_TEMPLATE_FIELDS = 200
+MAX_TABLE_COLUMNS = 50
+MAX_TABLE_ROWS = 500
+MAX_BATCH_CONTRACTS = 100
+MAX_PLAN_ROWS = 300
+MAX_TEXT_VALUE_LENGTH = 10000
+MAX_COUNTERPARTY_LENGTH = 120
+AUTOSTART_TASK_NAME = 'ContractLedgerTool'
+AUTOSTART_LAUNCHER_NAME = 'ContractLedgerTool_Autostart.vbs'
+
 
 def save_session_data(sid, data):
     path = os.path.join(SESSION_FOLDER, f'{sid}.json')
@@ -120,6 +132,33 @@ def load_session_data(sid):
         return json.load(f)
 
 
+def _csrf_token():
+    token = session.get('_csrf_token')
+    if not token:
+        token = uuid.uuid4().hex
+        session['_csrf_token'] = token
+    return token
+
+
+@app.before_request
+def _protect_post_requests():
+    if request.method not in {'POST', 'PUT', 'PATCH', 'DELETE'}:
+        return None
+    expected = session.get('_csrf_token')
+    provided = request.form.get('csrf_token') or request.headers.get('X-CSRF-Token')
+    if not expected or not provided or not hmac_compare(expected, provided):
+        abort(400, description='CSRF token missing or invalid')
+    return None
+
+
+def hmac_compare(left, right):
+    try:
+        import hmac
+        return hmac.compare_digest(str(left), str(right))
+    except Exception:
+        return False
+
+
 @app.context_processor
 def inject_label_maps():
     return {
@@ -127,20 +166,58 @@ def inject_label_maps():
         'confirm_status_labels': CONFIRM_STATUS_LABELS,
         'payment_status_labels': PAYMENT_STATUS_LABELS,
         'confidence_labels': CONFIDENCE_LABELS,
+        'csrf_token': _csrf_token,
     }
+
+
+def _path_within(root, path):
+    root_abs = os.path.abspath(root)
+    path_abs = os.path.abspath(path)
+    try:
+        return os.path.commonpath([root_abs, path_abs]) == root_abs
+    except ValueError:
+        return False
+
+
+def _safe_join_file(root, filename, allowed_ext=None):
+    name = str(filename or '')
+    basename = os.path.basename(name)
+    if not basename or basename != name or os.path.isabs(name):
+        raise ValueError('文件名无效')
+    if allowed_ext and os.path.splitext(basename)[1].lower() not in allowed_ext:
+        raise ValueError('文件类型无效')
+    path = os.path.abspath(os.path.join(root, basename))
+    if not _path_within(root, path):
+        raise ValueError('文件路径无效')
+    return path
+
+
+def _safe_uploaded_docx_path(filename):
+    return _safe_join_file(UPLOAD_FOLDER, filename, allowed_ext={'.docx'})
+
+
+def _validate_stored_docx(filename):
+    if not filename:
+        return ''
+    path = _safe_uploaded_docx_path(filename)
+    if not os.path.isfile(path):
+        raise ValueError('模板源文件不存在')
+    return os.path.basename(filename)
 
 
 def _safe_template_path(name):
     filename = os.path.basename(name or '')
     if not filename.endswith('.contract-template'):
         raise ValueError('模板文件名无效')
-    return os.path.join(template_def.TEMPLATES_DIR, filename)
+    return _safe_join_file(template_def.TEMPLATES_DIR, filename, allowed_ext={'.contract-template'})
 
 
 def _template_path_from_session(data):
     template_path_data = data.get('template_path', '')
-    if template_path_data and os.path.exists(template_path_data):
-        return template_path_data
+    if template_path_data:
+        path = os.path.abspath(template_path_data)
+        if _path_within(template_def.TEMPLATES_DIR, path) and os.path.exists(path):
+            return path
 
     template_filename = data.get('template_filename', '')
     if template_filename:
@@ -171,6 +248,83 @@ def _unique_key(base_key, fields):
 def _safe_filename_part(value, fallback='合同'):
     text = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', '_', str(value or '')).strip(' ._')
     return (text[:80] or fallback)
+
+
+def _limit_text(value, max_len=MAX_TEXT_VALUE_LENGTH):
+    text = str(value or '')
+    return text[:max_len]
+
+
+def _bounded_int(value, default=0, min_value=0, max_value=100000, label='数值'):
+    text = str(value or '').strip()
+    if text == '':
+        return default
+    try:
+        parsed = int(text)
+    except ValueError:
+        raise ValueError(f'{label}必须是整数')
+    if parsed < min_value or parsed > max_value:
+        raise ValueError(f'{label}超出允许范围')
+    return parsed
+
+
+def _bounded_decimal_places(value):
+    return _bounded_int(value, default=2, min_value=0, max_value=6, label='小数位')
+
+
+def _safe_col_key(label, index, existing):
+    base = field_eval.make_col_key(label, index)
+    base = re.sub(r'[^\w一-鿿]', '_', base).strip('_')[:40] or f'col_{index}'
+    key = base
+    suffix = 1
+    while key in existing:
+        key = f'{base}_{suffix}'
+        suffix += 1
+    existing.add(key)
+    return key
+
+
+def _normalize_table_columns(field, submitted_cols):
+    if not isinstance(submitted_cols, list):
+        raise ValueError('列定义必须是数组')
+    if len(submitted_cols) > MAX_TABLE_COLUMNS:
+        raise ValueError(f'列数不能超过 {MAX_TABLE_COLUMNS}')
+
+    normalized = []
+    existing = set()
+    for idx, col in enumerate(submitted_cols):
+        if not isinstance(col, dict):
+            raise ValueError('列定义格式错误')
+        label = _limit_text(col.get('label') or f'列{idx + 1}', 80).strip() or f'列{idx + 1}'
+        key = str(col.get('key') or '').strip()
+        if not re.fullmatch(r'[\w一-鿿]{1,40}', key) or key in existing:
+            key = _safe_col_key(label, idx, existing)
+        else:
+            existing.add(key)
+        field_type = col.get('field_type') if col.get('field_type') in {'text', 'textarea', 'select', 'calculated'} else 'text'
+        formula = ''
+        decimal_places = 2
+        if field_type == 'calculated':
+            formula = str(col.get('formula') or '').strip()
+            if formula:
+                field_eval.validate_formula(formula)
+            else:
+                field_type = 'text'
+            decimal_places = _bounded_decimal_places(col.get('decimal_places', 2))
+        normalized_col = {
+            'key': key,
+            'label': label,
+            'field_type': field_type,
+            'formula': formula if field_type == 'calculated' else '',
+            'default_value': '' if field_type == 'calculated' else _limit_text(col.get('default_value'), 2000),
+        }
+        if field_type == 'calculated':
+            normalized_col['decimal_places'] = decimal_places
+        normalized.append(normalized_col)
+
+    if not normalized:
+        raise ValueError('列定义不能为空')
+    return normalized
 
 
 def _counterparty_batch_keys(fields, submitted_key=''):
@@ -364,6 +518,7 @@ def index():
     due_soon = ledger_store.get_due_soon_payments(days=7)
     recent_contracts = ledger_store.get_recent_contracts(5)
     recent_templates = template_def.list_templates()[:5]
+    autostart = _autostart_status()
 
     status_labels = {'draft': '草稿', 'signed': '已签订', 'active': '执行中',
                      'completed': '已完成', 'void': '已作废'}
@@ -377,7 +532,10 @@ def index():
         recent_contracts=recent_contracts,
         recent_templates=recent_templates,
         status_labels=status_labels,
-        today=today)
+        today=today,
+        autostart=autostart,
+        autostart_error=request.args.get('autostart_error', ''),
+    )
 
 
 @app.route('/create-template')
@@ -450,12 +608,17 @@ def template_manual_save():
     if not template_name:
         return '模板名称不能为空', 400
 
-    stored_name = request.form.get('stored_name', '')
+    try:
+        stored_name = _validate_stored_docx(request.form.get('stored_name', '').strip())
+    except ValueError as e:
+        return str(e), 400
 
     fields = []
     idx = 0
 
     while True:
+        if idx >= MAX_TEMPLATE_FIELDS:
+            return f'字段数量不能超过 {MAX_TEMPLATE_FIELDS}', 400
         label_key = f'field_label_{idx}'
         if label_key not in request.form:
             break
@@ -469,6 +632,11 @@ def template_manual_save():
         field_formula = request.form.get(f'field_formula_{idx}', '').strip()
         if field_type == 'calculated' and not field_formula:
             field_type = 'text'
+        if field_type == 'calculated':
+            try:
+                field_eval.validate_formula(field_formula)
+            except field_eval.FormulaError as e:
+                return f'{label} 公式无效：{e}', 400
         required = bool(request.form.get(f'field_required_{idx}'))
 
         submitted_key = request.form.get(f'field_key_{idx}', '').strip()
@@ -480,29 +648,42 @@ def template_manual_save():
         # 样式上传字段的 location 信息
         if field_type == 'table':
             table_idx = request.form.get(f'field_table_index_{idx}', '')
-            location = {
-                'type': 'table',
-                'table_index': int(table_idx) if table_idx else 0,
-                'template_row_index': int(request.form.get(f'field_template_row_index_{idx}', 1)),
-            }
+            try:
+                location = {
+                    'type': 'table',
+                    'table_index': _bounded_int(table_idx, default=0, label='表格位置'),
+                    'template_row_index': _bounded_int(
+                        request.form.get(f'field_template_row_index_{idx}', 1),
+                        default=1,
+                        label='表格模板行',
+                    ),
+                }
+            except ValueError as e:
+                return str(e), 400
         else:
             table_cell_idx = request.form.get(f'field_table_index_{idx}', '')
             if table_cell_idx:
-                location = {
-                    'type': 'table_cell',
-                    'table_index': int(table_cell_idx),
-                    'row_index': int(request.form.get(f'field_row_index_{idx}', 0)),
-                    'col_index': int(request.form.get(f'field_col_index_{idx}', 0)),
-                    'placeholder': request.form.get(f'field_placeholder_{idx}', ''),
-                }
+                try:
+                    location = {
+                        'type': 'table_cell',
+                        'table_index': _bounded_int(table_cell_idx, label='表格位置'),
+                        'row_index': _bounded_int(request.form.get(f'field_row_index_{idx}', 0), label='行位置'),
+                        'col_index': _bounded_int(request.form.get(f'field_col_index_{idx}', 0), label='列位置'),
+                        'placeholder': _limit_text(request.form.get(f'field_placeholder_{idx}', ''), 200),
+                    }
+                except ValueError as e:
+                    return str(e), 400
             else:
                 body_index = request.form.get(f'field_body_index_{idx}', '')
                 if body_index:
-                    location = {
-                        'type': 'paragraph',
-                        'body_index': int(body_index),
-                        'placeholder': request.form.get(f'field_placeholder_{idx}', ''),
-                    }
+                    try:
+                        location = {
+                            'type': 'paragraph',
+                            'body_index': _bounded_int(body_index, label='段落位置'),
+                            'placeholder': _limit_text(request.form.get(f'field_placeholder_{idx}', ''), 200),
+                        }
+                    except ValueError as e:
+                        return str(e), 400
 
         field = {
             'id': idx,
@@ -514,21 +695,26 @@ def template_manual_save():
         }
 
         if field_type not in ('table', 'calculated'):
-            field['default_value'] = request.form.get(f'field_default_{idx}', '')
+            field['default_value'] = _limit_text(request.form.get(f'field_default_{idx}', ''))
 
         if field_type == 'select':
             options_text = request.form.get(f'field_options_{idx}', '')
-            field['options'] = [o.strip() for o in options_text.split('\n') if o.strip()]
+            field['options'] = [_limit_text(o.strip(), 200) for o in options_text.split('\n') if o.strip()][:100]
 
         elif field_type == 'calculated':
             field['formula'] = field_formula
-            field['decimal_places'] = int(request.form.get(f'field_decimal_{idx}', 2))
+            try:
+                field['decimal_places'] = _bounded_decimal_places(request.form.get(f'field_decimal_{idx}', 2))
+            except ValueError as e:
+                return str(e), 400
             field['depends_on'] = list(field_eval.get_calc_deps(field))
 
         elif field_type == 'table':
             columns = []
             col_idx = 0
             while True:
+                if col_idx >= MAX_TABLE_COLUMNS:
+                    return f'{label} 的列数不能超过 {MAX_TABLE_COLUMNS}', 400
                 col_label = request.form.get(f'col_label_{idx}_{col_idx}')
                 if col_label is None:
                     break
@@ -540,8 +726,13 @@ def template_manual_save():
                 col_formula = request.form.get(f'col_formula_{idx}_{col_idx}', '').strip()
                 if col_type == 'calculated' and not col_formula:
                     col_type = 'text'
-                col_default = request.form.get(f'col_default_{idx}_{col_idx}', '')
-                col_key = field_eval.make_col_key(col_label, col_idx)
+                if col_type == 'calculated':
+                    try:
+                        field_eval.validate_formula(col_formula)
+                    except field_eval.FormulaError as e:
+                        return f'{col_label} 公式无效：{e}', 400
+                col_default = _limit_text(request.form.get(f'col_default_{idx}_{col_idx}', ''), 2000)
+                col_key = _safe_col_key(col_label, col_idx, {c['key'] for c in columns})
                 columns.append({
                     'key': col_key,
                     'label': col_label,
@@ -723,7 +914,10 @@ def _filter_table_rows(field, rows_data):
             raise ValueError(f'{field.get("label", field.get("key"))} 的表格行数据必须是对象')
         keys_to_check = editable_keys or set(row.keys())
         if any(str(row.get(key, '')).strip() for key in keys_to_check):
-            filtered.append(row)
+            filtered.append({
+                str(key)[:80]: _limit_text(value)
+                for key, value in row.items()
+            })
     return filtered
 
 
@@ -866,6 +1060,146 @@ def _next_month_range(today=None):
     return start.strftime('%Y-%m-%d'), end.strftime('%Y-%m-%d')
 
 
+def _ps_quote(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _run_powershell(script):
+    return subprocess.run(
+        ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script],
+        cwd=BASE_DIR,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def _autostart_launch_parts():
+    if getattr(sys, 'frozen', False):
+        return sys.executable, '--no-browser'
+    python_exe = sys.executable
+    app_script = os.path.join(BASE_DIR, 'app.py')
+    return python_exe, f'"{app_script}" --no-browser'
+
+
+def _startup_folder():
+    appdata = os.environ.get('APPDATA')
+    if not appdata:
+        raise RuntimeError('未找到当前用户的 APPDATA 目录')
+    return os.path.join(appdata, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
+
+
+def _startup_launcher_path():
+    return os.path.join(_startup_folder(), AUTOSTART_LAUNCHER_NAME)
+
+
+def _vbs_escape(value):
+    return str(value).replace('"', '""')
+
+
+def _autostart_command_line():
+    exe, args = _autostart_launch_parts()
+    return f'"{exe}" {args}'.strip()
+
+
+def _write_startup_launcher():
+    folder = _startup_folder()
+    os.makedirs(folder, exist_ok=True)
+    path = _startup_launcher_path()
+    command = _autostart_command_line()
+    content = (
+        'Set shell = CreateObject("WScript.Shell")\n'
+        f'shell.CurrentDirectory = "{_vbs_escape(BASE_DIR)}"\n'
+        f'shell.Run "{_vbs_escape(command)}", 0, False\n'
+    )
+    with open(path, 'w', encoding='utf-16') as f:
+        f.write(content)
+    return path
+
+
+def _remove_startup_launcher():
+    path = _startup_launcher_path()
+    if os.path.exists(path):
+        os.remove(path)
+        return True
+    return False
+
+
+def _autostart_status():
+    if os.name != 'nt':
+        return {'supported': False, 'enabled': False, 'message': '当前系统不支持此功能'}
+    startup_enabled = False
+    try:
+        startup_enabled = os.path.isfile(_startup_launcher_path())
+    except Exception:
+        startup_enabled = False
+    script = (
+        f"$task = Get-ScheduledTask -TaskName {_ps_quote(AUTOSTART_TASK_NAME)} -ErrorAction SilentlyContinue; "
+        "if ($task) { Write-Output $task.State }"
+    )
+    try:
+        result = _run_powershell(script)
+    except Exception as e:
+        return {'supported': True, 'enabled': startup_enabled, 'message': f'无法读取计划任务状态：{e}'}
+    task_enabled = result.returncode == 0 and bool(result.stdout.strip())
+    message = result.stderr.strip() if result.returncode else ''
+    return {'supported': True, 'enabled': startup_enabled or task_enabled, 'message': message}
+
+
+def _enable_autostart():
+    if os.name != 'nt':
+        raise RuntimeError('当前系统不支持此功能')
+    exe, args = _autostart_launch_parts()
+    script = f"""
+$Action = New-ScheduledTaskAction -Execute {_ps_quote(exe)} -Argument {_ps_quote(args)} -WorkingDirectory {_ps_quote(BASE_DIR)}
+$Trigger = New-ScheduledTaskTrigger -AtLogOn
+$Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+$Principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
+Register-ScheduledTask -TaskName {_ps_quote(AUTOSTART_TASK_NAME)} -Action $Action -Trigger $Trigger -Settings $Settings -Principal $Principal -Description 'Contract Ledger Tool auto start' -Force | Out-Null
+"""
+    result = _run_powershell(script)
+    if result.returncode == 0:
+        return 'task'
+    _write_startup_launcher()
+    return 'startup'
+
+
+def _disable_autostart():
+    if os.name != 'nt':
+        raise RuntimeError('当前系统不支持此功能')
+    script = f"""
+$task = Get-ScheduledTask -TaskName {_ps_quote(AUTOSTART_TASK_NAME)} -ErrorAction SilentlyContinue
+if ($task) {{
+    Unregister-ScheduledTask -TaskName {_ps_quote(AUTOSTART_TASK_NAME)} -Confirm:$false
+}}
+"""
+    result = _run_powershell(script)
+    removed_launcher = _remove_startup_launcher()
+    if result.returncode != 0 and not removed_launcher:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip() or '关闭自启动失败')
+
+
+def _wants_json_response():
+    return (
+        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or 'application/json' in request.headers.get('Accept', '')
+    )
+
+
+def _autostart_json(enabled=None, error=''):
+    status = _autostart_status()
+    if enabled is not None:
+        status['enabled'] = enabled
+    payload = {
+        'success': not bool(error),
+        'enabled': bool(status.get('enabled')),
+        'supported': bool(status.get('supported')),
+        'label': '开' if status.get('enabled') else '关',
+        'message': error,
+    }
+    return jsonify(payload), (500 if error else 200)
+
+
 def _form_value_for_field(field, fallback_index):
     fid = field.get('id', fallback_index)
     value = request.form.get(f'field_{fid}')
@@ -890,8 +1224,10 @@ def _apply_submitted_table_columns(fields):
         except (json.JSONDecodeError, TypeError):
             errors.append(f'{field.get("label", field.get("key"))} 的列定义格式错误')
             continue
-        if isinstance(submitted_cols, list) and submitted_cols:
-            field['columns'] = submitted_cols
+        try:
+            field['columns'] = _normalize_table_columns(field, submitted_cols)
+        except (ValueError, field_eval.FormulaError) as e:
+            errors.append(f'{field.get("label", field.get("key"))} 的列定义无效：{e}')
     return errors
 
 
@@ -911,6 +1247,9 @@ def _parse_submitted_field_values(fields):
             if not isinstance(rows_data, list):
                 input_errors.append(f'{field.get("label", key)} 的表格数据必须是数组')
                 rows_data = []
+            if len(rows_data) > MAX_TABLE_ROWS:
+                input_errors.append(f'{field.get("label", key)} 的表格行数不能超过 {MAX_TABLE_ROWS}')
+                rows_data = []
             try:
                 rows_data = _filter_table_rows(field, rows_data)
             except ValueError as e:
@@ -918,7 +1257,7 @@ def _parse_submitted_field_values(fields):
                 rows_data = []
             field_values[key] = rows_data
         else:
-            field_values[key] = raw_val
+            field_values[key] = _limit_text(raw_val)
     return field_values, input_errors
 
 
@@ -990,21 +1329,24 @@ def save_template_defaults():
             if cols_raw:
                 try:
                     submitted_cols = json.loads(cols_raw)
-                    if isinstance(submitted_cols, list) and submitted_cols:
-                        field['columns'] = submitted_cols
+                    field['columns'] = _normalize_table_columns(field, submitted_cols)
                 except (json.JSONDecodeError, TypeError):
                     errors.append(f'{field.get("label", field.get("key"))} 的列定义格式错误')
+                except (ValueError, field_eval.FormulaError) as e:
+                    errors.append(f'{field.get("label", field.get("key"))} 的列定义无效：{e}')
 
             raw_val = request.form.get(f'field_{i}', '')
             try:
                 rows_data = json.loads(raw_val) if raw_val else []
                 if not isinstance(rows_data, list):
                     raise ValueError('表格数据必须是数组')
+                if len(rows_data) > MAX_TABLE_ROWS:
+                    raise ValueError(f'表格行数不能超过 {MAX_TABLE_ROWS}')
                 field['default_rows'] = _filter_table_rows(field, rows_data)
             except (json.JSONDecodeError, TypeError, ValueError) as e:
                 errors.append(f'{field.get("label", field.get("key"))} 的预制表格内容无效：{e}')
         elif field_type != 'calculated':
-            field['default_value'] = request.form.get(f'field_{i}', '')
+            field['default_value'] = _limit_text(request.form.get(f'field_{i}', ''))
 
     if errors:
         return jsonify({'success': False, 'message': '\n'.join(errors)}), 400
@@ -1061,7 +1403,10 @@ def generate():
 
     if source_docx:
         # 基于源文档的生成（替换占位符）
-        template_path = os.path.join(UPLOAD_FOLDER, source_docx)
+        try:
+            template_path = _safe_uploaded_docx_path(source_docx)
+        except ValueError as e:
+            return str(e), 400
         if not os.path.exists(template_path):
             return '找不到模板源文件，文件可能已被清理', 404
 
@@ -1113,8 +1458,6 @@ def generate():
             pdf_exporter.convert_docx_to_pdf(output_path, pdf_path)
             if contract_id:
                 pdf_url = url_for('contract_download_pdf', contract_id=contract_id)
-            else:
-                pdf_url = url_for('static', filename=f'../output/{os.path.basename(pdf_path)}')
         except Exception as e:
             print(f'[PDF 导出失败] {e}')
 
@@ -1173,13 +1516,20 @@ def generate_batch():
     counterparties = [c.strip() for c in counterparties_text.split('\n') if c.strip()]
     if not counterparties:
         return '请至少输入一个对方单位', 400
+    if len(counterparties) > MAX_BATCH_CONTRACTS:
+        return f'批量生成每次不能超过 {MAX_BATCH_CONTRACTS} 份合同', 400
+    if any(len(c) > MAX_COUNTERPARTY_LENGTH for c in counterparties):
+        return f'对方单位名称不能超过 {MAX_COUNTERPARTY_LENGTH} 个字符', 400
 
     batch_field_keys = _counterparty_batch_keys(fields, request.form.get('batch_field_key', '').strip())
     if not batch_field_keys:
         return '未能识别对方单位字段，请在"字段变量名"中手动指定', 400
 
     source_docx = tpl.data.get('source_docx', '')
-    template_path = os.path.join(UPLOAD_FOLDER, source_docx) if source_docx else ''
+    try:
+        template_path = _safe_uploaded_docx_path(source_docx) if source_docx else ''
+    except ValueError as e:
+        return str(e), 400
     if source_docx and not os.path.exists(template_path):
         return '找不到模板源文件，文件可能已被清理', 404
 
@@ -1269,7 +1619,7 @@ def contract_download(contract_id):
     if not contract:
         return '合同记录不存在', 404
     docx_path = contract.get('docx_path') or ''
-    if not docx_path or not os.path.exists(docx_path):
+    if not docx_path or not _path_within(OUTPUT_FOLDER, docx_path) or not os.path.exists(docx_path):
         return '合同文件不存在，可能已被移动或删除', 404
     base = contract.get('contract_no') or f'contract_{contract_id}'
     return send_file(
@@ -1286,7 +1636,7 @@ def contract_download_pdf(contract_id):
     if not contract:
         return '合同记录不存在', 404
     docx_path = contract.get('docx_path') or ''
-    if not docx_path or not os.path.exists(docx_path):
+    if not docx_path or not _path_within(OUTPUT_FOLDER, docx_path) or not os.path.exists(docx_path):
         return '合同文件不存在，可能已被移动或删除', 404
     base = contract.get('contract_no') or f'contract_{contract_id}'
     pdf_path = os.path.join(OUTPUT_FOLDER, f'{base}.pdf')
@@ -1368,17 +1718,25 @@ def payment_plans_save(contract_id):
         count = int(request.form.get('plan_count', 0))
     except ValueError:
         count = 0
+    if count > MAX_PLAN_ROWS:
+        return f'付款计划行数不能超过 {MAX_PLAN_ROWS}', 400
     for idx in range(count):
         delete_flag = request.form.get(f'plan_{idx}_delete') == '1'
         plan_id = request.form.get(f'plan_{idx}_id', '').strip()
         if delete_flag:
             if plan_id:
-                ledger_store.delete_payment_plan(int(plan_id), contract_id=contract_id)
+                try:
+                    ledger_store.delete_payment_plan(int(plan_id), contract_id=contract_id)
+                except ValueError:
+                    return '付款计划 ID 无效', 400
             continue
         row = _payment_row_from_form(idx)
         plan_id = row.pop('id', '')
         if plan_id:
-            ledger_store.update_payment_plan(int(plan_id), row)
+            try:
+                ledger_store.update_payment_plan(int(plan_id), row)
+            except ValueError:
+                return '付款计划 ID 无效', 400
         elif _has_payment_content(row):
             row['confirm_status'] = row.get('confirm_status') or 'confirmed'
             ledger_store.insert_payment_plan(contract_id, row)
@@ -1398,6 +1756,7 @@ def payment_plans_confirm_all(contract_id):
 def api_payments_due_soon():
     """返回 N 天内到期的付款计划"""
     days = request.args.get('days', 7, type=int)
+    days = max(0, min(days or 7, 365))
     payments = ledger_store.get_due_soon_payments(days=days)
     count = len(payments)
     total = sum(
@@ -1460,6 +1819,32 @@ def export_next_month_payments():
         download_name=f'下月付款计划_{start}_{end}.xlsx',
         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     )
+
+
+@app.route('/autostart/enable', methods=['POST'])
+def autostart_enable():
+    try:
+        _enable_autostart()
+        if _wants_json_response():
+            return _autostart_json(enabled=True)
+        return redirect(url_for('index'))
+    except Exception as e:
+        if _wants_json_response():
+            return _autostart_json(error=f'开启自启动失败：{e}')
+        return redirect(url_for('index', autostart_error=f'开启自启动失败：{e}'))
+
+
+@app.route('/autostart/disable', methods=['POST'])
+def autostart_disable():
+    try:
+        _disable_autostart()
+        if _wants_json_response():
+            return _autostart_json(enabled=False)
+        return redirect(url_for('index'))
+    except Exception as e:
+        if _wants_json_response():
+            return _autostart_json(error=f'关闭自启动失败：{e}')
+        return redirect(url_for('index', autostart_error=f'关闭自启动失败：{e}'))
 
 
 @app.route('/reset')

@@ -78,6 +78,8 @@ class AppFlowTests(unittest.TestCase):
         with app.app.test_client() as client:
             with client.session_transaction() as sess:
                 sess['sid'] = sid
+                sess['_csrf_token'] = 'test-token'
+            form['csrf_token'] = 'test-token'
             response = client.post('/generate-batch', data=form)
             status_code = response.status_code
             response_body = response.get_data()
