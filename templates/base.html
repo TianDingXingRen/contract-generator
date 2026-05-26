@@ -27,6 +27,9 @@
     </div>
     <div class="navbar-center hidden lg:flex">
         <ul class="menu menu-horizontal gap-1 px-1">
+            <li><a href="{{ url_for('builder_page') }}" class="btn btn-ghost btn-sm">
+                <i data-lucide="blocks" class="w-4 h-4"></i> 模板构建器
+            </a></li>
             <li><a href="{{ url_for('create_template') }}" class="btn btn-ghost btn-sm">
                 <i data-lucide="pen-line" class="w-4 h-4"></i> 编制模板
             </a></li>
@@ -54,6 +57,7 @@
                 <i data-lucide="menu" class="w-5 h-5"></i>
             </label>
             <ul tabindex="0" class="dropdown-content menu p-2 shadow bg-base-100 rounded-box w-52 mt-3 z-50">
+                <li><a href="{{ url_for('builder_page') }}">模板构建器</a></li>
                 <li><a href="{{ url_for('create_template') }}">编制模板</a></li>
                 <li><a href="{{ url_for('list_templates') }}">生成合同</a></li>
                 <li><a href="{{ url_for('contract_ledger') }}">合同台账</a></li>
@@ -66,7 +70,7 @@
 </div>
 
 <!-- Toast -->
-<div x-data="{ toasts: [] }" @toast.window="toasts.push($event.detail); setTimeout(() => toasts.shift(), 3500)"
+<div x-data="toastCenter()" @toast.window="addToast($event.detail)"
      class="fixed top-4 right-4 z-[9999] flex flex-col gap-2">
     <template x-for="(t, i) in toasts" :key="i">
         <div x-show="true" x-transition:enter="transition ease-out duration-300"
@@ -85,6 +89,16 @@
 </main>
 
 <script>
+function toastCenter() {
+    return {
+        toasts: [],
+        addToast(toast) {
+            this.toasts.push(toast);
+            setTimeout(() => this.toasts.shift(), 3500);
+        }
+    };
+}
+
 document.addEventListener('alpine:init', () => {
     window.showToast = (msg, type) => {
         window.dispatchEvent(new CustomEvent('toast', { detail: { msg, type: type || 'success' } }));

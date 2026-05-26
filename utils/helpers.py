@@ -42,6 +42,7 @@ BASE_DIR = None
 # ── Autostart constants ──
 AUTOSTART_TASK_NAME = 'ContractLedgerTool'
 AUTOSTART_LAUNCHER_NAME = 'ContractLedgerTool_Autostart.vbs'
+AUTOSTART_LEGACY_LAUNCHER_NAMES = ('ContractLedgerTool.vbs',)
 
 # ── Label maps ──
 CONTRACT_STATUS_LABELS = {
@@ -809,6 +810,11 @@ def _startup_launcher_path():
     return os.path.join(_startup_folder(), AUTOSTART_LAUNCHER_NAME)
 
 
+def _legacy_startup_launcher_paths():
+    folder = _startup_folder()
+    return [os.path.join(folder, name) for name in AUTOSTART_LEGACY_LAUNCHER_NAMES]
+
+
 def _vbs_escape(value):
     return str(value).replace('"', '""')
 
@@ -824,15 +830,18 @@ def _startup_launcher_matches(path):
             content = f.read()
     except Exception:
         return False
-    return _autostart_command_line() in content
+    command = _autostart_command_line()
+    return command in content or _vbs_escape(command) in content
 
 
 def _write_startup_launcher():
     folder = _startup_folder()
     os.makedirs(folder, exist_ok=True)
+    _remove_legacy_startup_launchers()
     path = _startup_launcher_path()
     command = _autostart_command_line()
     content = (
+        f"' Command: {command}\n"
         'Set shell = CreateObject("WScript.Shell")\n'
         f'shell.CurrentDirectory = "{_vbs_escape(BASE_DIR)}"\n'
         f'shell.Run "{_vbs_escape(command)}", 0, False\n'
@@ -842,12 +851,22 @@ def _write_startup_launcher():
     return path
 
 
+def _remove_legacy_startup_launchers():
+    removed = False
+    for path in _legacy_startup_launcher_paths():
+        if os.path.exists(path):
+            os.remove(path)
+            removed = True
+    return removed
+
+
 def _remove_startup_launcher():
-    path = _startup_launcher_path()
-    if os.path.exists(path):
-        os.remove(path)
-        return True
-    return False
+    removed = False
+    for path in [_startup_launcher_path(), *_legacy_startup_launcher_paths()]:
+        if os.path.exists(path):
+            os.remove(path)
+            removed = True
+    return removed
 
 
 _autostart_cache = None
@@ -877,8 +896,12 @@ def autostart_status():
     startup_error = ''
     try:
         startup_path = _startup_launcher_path()
-        startup_enabled = os.path.isfile(startup_path)
-        startup_valid = startup_enabled and _startup_launcher_matches(startup_path)
+        for candidate in [startup_path, *_legacy_startup_launcher_paths()]:
+            if os.path.isfile(candidate):
+                startup_path = candidate
+                startup_enabled = True
+                startup_valid = _startup_launcher_matches(candidate)
+                break
     except Exception as e:
         startup_error = str(e)
     script = (
@@ -944,6 +967,7 @@ Register-ScheduledTask -TaskName {_ps_quote(AUTOSTART_TASK_NAME)} -Action $Actio
 """
     result = _run_powershell(script)
     if result.returncode == 0:
+        _remove_legacy_startup_launchers()
         return 'task'
     _write_startup_launcher()
     return 'startup'

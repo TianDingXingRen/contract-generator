@@ -19,7 +19,7 @@ try {
 $OutLog = Join-Path $AppDir "server.log"
 $ErrLog = Join-Path $AppDir "server_error.log"
 Start-Process -FilePath $PythonExe `
-    -ArgumentList "app.py" `
+    -ArgumentList @("app.py", "--no-browser") `
     -WorkingDirectory $AppDir `
     -WindowStyle Hidden `
     -RedirectStandardOutput $OutLog `

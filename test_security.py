@@ -149,7 +149,9 @@ class SecurityHardeningTests(unittest.TestCase):
 
     def test_enable_autostart_registers_current_app_command(self):
         completed = mock.Mock(returncode=0, stdout='', stderr='')
-        with mock.patch.object(os, 'name', 'nt'), mock.patch.object(helpers, '_run_powershell', return_value=completed) as run:
+        with mock.patch.object(os, 'name', 'nt'), \
+                mock.patch.object(helpers, '_run_powershell', return_value=completed) as run, \
+                mock.patch.object(helpers, '_remove_legacy_startup_launchers'):
             helpers.enable_autostart()
 
         script = run.call_args.args[0]
@@ -157,12 +159,38 @@ class SecurityHardeningTests(unittest.TestCase):
         self.assertIn('Register-ScheduledTask', script)
         self.assertIn('--no-browser', script)
 
+    def test_enable_autostart_fallback_rewrites_startup_launcher(self):
+        helpers._autostart_cache = None
+        completed = mock.Mock(returncode=1, stdout='', stderr='denied')
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy_path = os.path.join(tmp, 'ContractLedgerTool.vbs')
+            with open(legacy_path, 'w', encoding='utf-8') as f:
+                f.write('WScript.Echo "broken"')
+
+            with mock.patch.object(os, 'name', 'nt'), \
+                    mock.patch.object(helpers, '_run_powershell', return_value=completed), \
+                    mock.patch.object(helpers, '_startup_folder', return_value=tmp):
+                source = helpers.enable_autostart()
+
+            launcher_path = os.path.join(tmp, helpers.AUTOSTART_LAUNCHER_NAME)
+            self.assertEqual(source, 'startup')
+            self.assertFalse(os.path.exists(legacy_path))
+            self.assertTrue(os.path.isfile(launcher_path))
+            with open(launcher_path, 'rb') as f:
+                self.assertEqual(f.read(2), b'\xff\xfe')
+            with open(launcher_path, 'r', encoding='utf-16') as f:
+                content = f.read()
+            self.assertIn('shell.CurrentDirectory', content)
+            self.assertIn('--no-browser', content)
+            self.assertTrue(helpers._startup_launcher_matches(launcher_path))
+
     def test_autostart_disabled_task_is_not_enabled(self):
         helpers._autostart_cache = None
         completed = mock.Mock(returncode=0, stdout='Disabled\n', stderr='')
         with mock.patch.object(os, 'name', 'nt'), \
                 mock.patch.object(helpers, '_run_powershell', return_value=completed), \
-                mock.patch.object(helpers, '_startup_launcher_path', return_value='Z:\\missing.vbs'):
+                mock.patch.object(helpers, '_startup_launcher_path', return_value='Z:\\missing.vbs'), \
+                mock.patch.object(helpers, '_legacy_startup_launcher_paths', return_value=[]):
             status = helpers.autostart_status()
         self.assertFalse(status['enabled'])
         self.assertEqual(status['task_state'], 'Disabled')

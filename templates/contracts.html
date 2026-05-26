@@ -49,7 +49,7 @@
             </select>
             <button type="submit" class="btn btn-ghost btn-xs">应用</button>
         </form>
-        <form method="post" action="{{ url_for('contract_batch_delete') }}" x-on:submit="return confirm('确认删除选中的 ' + selected.length + ' 份合同及关联付款计划？此操作不可恢复。')">
+        <form method="post" action="{{ url_for('contract_batch_delete') }}" x-on:submit="if (!confirm('确认删除选中的 ' + selected.length + ' 份合同及关联付款计划？此操作不可恢复。')) $event.preventDefault()">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="ids" :value="JSON.stringify(selected)">
             <button type="submit" class="btn btn-ghost btn-xs text-error">批量删除</button>

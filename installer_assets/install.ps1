@@ -1,6 +1,7 @@
 param(
     [string]$InstallDir = "$env:LOCALAPPDATA\ContractLedgerTool",
     [switch]$NoDesktopShortcut,
+    [switch]$NoAutostart,
     [switch]$NoStart
 )
 
@@ -64,12 +65,15 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Get-ChildItem -LiteralPath $AppSource -File | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $InstallDir -Force
 }
-foreach ($assetDir in @("static", "templates", "uploads")) {
+foreach ($assetDir in @("static", "templates", "uploads", "routes", "utils")) {
     $srcDir = Join-Path $AppSource $assetDir
     $dstDir = Join-Path $InstallDir $assetDir
     New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
     if (Test-Path $srcDir) {
-        Copy-Item -Path (Join-Path $srcDir "*") -Destination $dstDir -Recurse -Force
+        $items = Get-ChildItem -LiteralPath $srcDir -Force -ErrorAction SilentlyContinue
+        if ($items) {
+            Copy-Item -LiteralPath $items.FullName -Destination $dstDir -Recurse -Force
+        }
     }
 }
 Copy-Item -Path (Join-Path $PackageRoot "start.ps1") -Destination (Join-Path $InstallDir "start.ps1") -Force
@@ -89,21 +93,32 @@ Write-Step "Installing Python packages"
 & $VenvPython -m pip install --upgrade pip
 & $VenvPython -m pip install -r (Join-Path $InstallDir "requirements.txt")
 
+if (-not $NoAutostart) {
+    Write-Step "Enabling auto-start"
+    & (Join-Path $InstallDir "setup_autostart.ps1") -AppDir $InstallDir -NoPrompt
+}
+
 if (-not $NoDesktopShortcut) {
     Write-Step "Creating desktop launcher"
     $Desktop = [Environment]::GetFolderPath("Desktop")
-    $Launcher = Join-Path $Desktop "合同管理工具.bat"
-    $LauncherContent = @"
-@echo off
-powershell -NoProfile -ExecutionPolicy Bypass -File "$InstallDir\start.ps1"
-"@
-    Set-Content -LiteralPath $Launcher -Value $LauncherContent -Encoding Default
+    $Launcher = Join-Path $Desktop "合同管理工具.lnk"
+    $PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+    $Shell = New-Object -ComObject WScript.Shell
+    $Shortcut = $Shell.CreateShortcut($Launcher)
+    $Shortcut.TargetPath = $PowerShellExe
+    $Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$InstallDir\start.ps1`""
+    $Shortcut.WorkingDirectory = $InstallDir
+    $Shortcut.IconLocation = "$PowerShellExe,0"
+    $Shortcut.Save()
 }
 
 Write-Step "Installation complete"
 Write-Host "Install directory: $InstallDir"
 if (-not $NoDesktopShortcut) {
     Write-Host "Desktop launcher: $Launcher"
+}
+if (-not $NoAutostart) {
+    Write-Host "Auto-start: enabled"
 }
 Write-Host ""
 if (-not $NoStart) {

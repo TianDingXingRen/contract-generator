@@ -1,13 +1,19 @@
 $ErrorActionPreference = "Continue"
 
 $TaskName = "ContractLedgerTool"
-$LauncherPath = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup\ContractLedgerTool_Autostart.vbs"
+$StartupDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup"
+$LauncherPaths = @(
+    (Join-Path $StartupDir "ContractLedgerTool_Autostart.vbs"),
+    (Join-Path $StartupDir "ContractLedgerTool.vbs")
+)
 $Removed = $false
 
 try {
-    if (Test-Path $LauncherPath) {
-        Remove-Item -LiteralPath $LauncherPath -Force
-        $Removed = $true
+    foreach ($LauncherPath in $LauncherPaths) {
+        if (Test-Path -LiteralPath $LauncherPath) {
+            Remove-Item -LiteralPath $LauncherPath -Force
+            $Removed = $true
+        }
     }
 } catch {
     Write-Host "Failed to remove startup launcher: $_" -ForegroundColor Red
