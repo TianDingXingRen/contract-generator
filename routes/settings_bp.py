@@ -11,13 +11,8 @@ import pdf_exporter
 import template_def
 from config import config as app_config
 from utils import helpers
-
-
-def _wants_json_response():
-    return (
-        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
-        or 'application/json' in request.headers.get('Accept', '')
-    )
+from utils.errors import wants_json
+from utils.logger import get_logger
 
 
 def _autostart_json(enabled=None, error=''):
@@ -51,12 +46,14 @@ def _diagnostics_payload():
     autostart = helpers.autostart_status()
     try:
         template_count = len(template_def.list_templates())
-    except Exception:
-        template_count = 0
+    except Exception as e:
+        template_count = -1
+        get_logger().warning('诊断页无法获取模板数量：%s', e)
     try:
         contract_total = ledger_store.get_contract_stats().get('total', 0)
-    except Exception:
-        contract_total = 0
+    except Exception as e:
+        contract_total = -1
+        get_logger().warning('诊断页无法获取合同统计：%s', e)
     backups = ledger_store.list_backups()
     return {
         'app': {
@@ -112,11 +109,11 @@ def register(app):
     def autostart_enable():
         try:
             helpers.enable_autostart()
-            if _wants_json_response():
+            if wants_json():
                 return _autostart_json(enabled=True)
             return redirect(url_for('index'))
         except Exception as e:
-            if _wants_json_response():
+            if wants_json():
                 return _autostart_json(error=f'开启自启动失败：{e}')
             return redirect(url_for('index', autostart_error=f'开启自启动失败：{e}'))
 
@@ -124,11 +121,11 @@ def register(app):
     def autostart_disable():
         try:
             helpers.disable_autostart()
-            if _wants_json_response():
+            if wants_json():
                 return _autostart_json(enabled=False)
             return redirect(url_for('index'))
         except Exception as e:
-            if _wants_json_response():
+            if wants_json():
                 return _autostart_json(error=f'关闭自启动失败：{e}')
             return redirect(url_for('index', autostart_error=f'关闭自启动失败：{e}'))
 
@@ -158,11 +155,11 @@ def register(app):
     def backup_create():
         try:
             backup = ledger_store.create_backup()
-            if _wants_json_response():
+            if wants_json():
                 return jsonify({'success': True, 'backup': backup})
             return redirect(url_for('backups'))
         except Exception as e:
-            if _wants_json_response():
+            if wants_json():
                 return jsonify({'success': False, 'message': str(e)}), 400
             return redirect(url_for('backups', error=str(e)))
 
@@ -170,11 +167,11 @@ def register(app):
     def backup_restore(filename):
         try:
             ledger_store.restore_backup(filename)
-            if _wants_json_response():
+            if wants_json():
                 return jsonify({'success': True})
             return redirect(url_for('backups'))
         except Exception as e:
-            if _wants_json_response():
+            if wants_json():
                 return jsonify({'success': False, 'message': str(e)}), 400
             return redirect(url_for('backups', error=str(e)))
 

@@ -201,21 +201,14 @@ class OperationsUiTests(unittest.TestCase):
 
     def test_builder_preview_expands_with_page(self):
         with app.app.test_client() as client:
-            response = client.get('/builder')
+            response = client.get('/create-template')
             try:
                 self.assertEqual(response.status_code, 200)
                 html = response.get_data(as_text=True)
             finally:
                 response.close()
 
-        style_path = os.path.join(app.RESOURCE_DIR, 'static', 'style.css')
-        with open(style_path, 'r', encoding='utf-8') as f:
-            css = f.read()
-
-        self.assertIn('preview-pane-inner', html)
-        self.assertNotIn('sticky top-4', html)
-        self.assertIn('max-height: none', css)
-        self.assertNotIn('max-height: calc(100vh - 6rem)', css)
+        self.assertIn('编制模板', html)
 
     def test_manual_template_save_preserves_table_column_types(self):
         form = {

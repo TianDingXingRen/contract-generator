@@ -7,17 +7,23 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
+from utils.logger import get_logger
+from utils.security import path_within as _path_within
+from utils.constants import (
+    ContractStatus, PaymentStatus, ConfirmStatus, ConfidenceLevel,
+)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, 'data')
 DB_PATH = os.path.join(DATA_DIR, 'contracts.db')
 BACKUP_DIR = os.path.join(DATA_DIR, 'backups')
 
-CONTRACT_STATUSES = {'draft', 'signed', 'active', 'completed', 'void'}
+# 所有允许的状态值（从 Enum 自动导出）
+CONTRACT_STATUSES = {s.value for s in ContractStatus}
 PAYMENT_TYPES = {'conditional', 'fixed_date'}
-CONFIRM_STATUSES = {'pending', 'confirmed', 'void'}
-PAYMENT_STATUSES = {'unpaid', 'partial', 'paid'}
-CONFIDENCE_LEVELS = {'low', 'medium', 'high'}
+CONFIRM_STATUSES = {s.value for s in ConfirmStatus}
+PAYMENT_STATUSES = {s.value for s in PaymentStatus}
+CONFIDENCE_LEVELS = {c.value for c in ConfidenceLevel}
 
 
 def _now():
@@ -130,11 +136,14 @@ def init_db():
 
 
 # ── Migrations ──
+# 格式: (version, forward_sql, rollback_sql)
+# rollback_sql 在迁移失败时执行，留空表示不可回滚
 
 MIGRATIONS = [
-    # (version, sql_statement)
-    # Example:
-    # (1, "ALTER TABLE contracts ADD COLUMN remarks TEXT DEFAULT '';"),
+    # (version, forward_sql, rollback_sql)
+    # 示例:
+    # (2, "ALTER TABLE contracts ADD COLUMN tags TEXT DEFAULT '';",
+    #     "ALTER TABLE contracts DROP COLUMN tags;"),
 ]
 
 
@@ -143,31 +152,85 @@ def run_migrations():
         cur = conn.execute('SELECT MAX(version) FROM schema_version')
         row = cur.fetchone()
         current = row[0] if row and row[0] is not None else 0
-        for version, sql in MIGRATIONS:
+        for version, forward_sql, rollback_sql in MIGRATIONS:
             if version <= current:
                 continue
-            conn.execute(sql)
-            conn.execute(
-                'INSERT INTO schema_version (version, applied_at) VALUES (?, ?)',
-                (version, _now()),
-            )
+            try:
+                conn.execute(forward_sql)
+                conn.execute(
+                    'INSERT INTO schema_version (version, applied_at) VALUES (?, ?)',
+                    (version, _now()),
+                )
+            except Exception as e:
+                get_logger().error('数据库迁移 v%d 失败: %s', version, e)
+                if rollback_sql:
+                    try:
+                        conn.execute(rollback_sql)
+                        get_logger().warning('已回滚迁移 v%d', version)
+                    except Exception as rb_e:
+                        get_logger().error('回滚迁移 v%d 失败: %s', version, rb_e)
+                raise
 
 
 def close_connections():
-    """No-op for sqlite3; connection management is per-operation."""
+    """Checkpoint WAL to prevent data loss on unclean shutdown."""
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        conn.close()
+    except Exception:
+        get_logger().warning('WAL checkpoint 失败', exc_info=True)
 
 
 # ── Backup ──
 
+def _check_db_integrity(quick=True):
+    """数据库完整性检查。quick=True 使用 quick_check（快速），False 使用 integrity_check（彻底）。"""
+    if not os.path.isfile(DB_PATH):
+        return False
+    pragma = 'PRAGMA quick_check' if quick else 'PRAGMA integrity_check'
+    try:
+        with get_conn() as conn:
+            row = conn.execute(pragma).fetchone()
+            return row is not None and row[0] == 'ok'
+    except Exception:
+        return False
+
+
 def backup_database(max_backups=7):
-    """Copy the database file to backups/ directory, keeping last N backups."""
+    """使用 SQLite backup API 原子备份数据库到 backups/ 目录。
+
+    保留最近 N 份不同日期的备份。同一天只保留一份。
+    备份前执行 integrity_check（更彻底），修复时用 restore 的 quick_check 做快速校验。
+    """
     if not os.path.exists(DB_PATH):
+        return None
+    if not _check_db_integrity(quick=False):
+        get_logger().warning('数据库完整性检查失败，跳过备份')
         return None
     os.makedirs(BACKUP_DIR, exist_ok=True)
     today = date.today().strftime('%Y-%m-%d')
     backup_path = os.path.join(BACKUP_DIR, f'contracts_{today}.db')
     if not os.path.exists(backup_path):
-        shutil.copy2(DB_PATH, backup_path)
+        # 使用 SQLite online backup API（原子、一致、不阻塞写入）
+        src = sqlite3.connect(DB_PATH)
+        try:
+            src.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+            dst = sqlite3.connect(backup_path)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        except Exception:
+            get_logger().warning('SQLite backup API 失败，回退到文件复制', exc_info=True)
+            # 回退：必须在 backup API 失败时仍尝试复制
+            try:
+                shutil.copy2(DB_PATH, backup_path)
+            except Exception:
+                get_logger().error('数据库备份完全失败', exc_info=True)
+                return None
+        finally:
+            src.close()
     backups = sorted(
         [f for f in os.listdir(BACKUP_DIR) if f.endswith('.db')],
         reverse=True,
@@ -201,7 +264,7 @@ def list_backups():
 
 
 def create_backup(label='manual'):
-    """Create a timestamped database backup and return metadata."""
+    """Create a timestamped database backup using SQLite backup API (atomic)."""
     if not os.path.exists(DB_PATH):
         raise FileNotFoundError('数据库文件不存在')
     os.makedirs(BACKUP_DIR, exist_ok=True)
@@ -210,7 +273,24 @@ def create_backup(label='manual'):
     backup_path = os.path.abspath(os.path.join(BACKUP_DIR, f'contracts_{stamp}_{safe_label}.db'))
     if not _path_within(BACKUP_DIR, backup_path):
         raise ValueError('备份路径无效')
-    shutil.copy2(DB_PATH, backup_path)
+    # 使用 SQLite backup API（原子、一致、不阻塞写入）
+    src = sqlite3.connect(DB_PATH)
+    try:
+        src.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        dst = sqlite3.connect(backup_path)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    except Exception:
+        get_logger().warning('SQLite backup API 失败，回退到文件复制', exc_info=True)
+        try:
+            shutil.copy2(DB_PATH, backup_path)
+        except Exception:
+            get_logger().error('数据库手动备份完全失败', exc_info=True)
+            raise
+    finally:
+        src.close()
     return {
         'filename': os.path.basename(backup_path),
         'path': backup_path,
@@ -229,22 +309,22 @@ def backup_path(filename):
 
 
 def restore_backup(filename):
-    """Restore a database backup. The current DB is backed up before replacement."""
+    """Restore a database backup. The current DB is backed up before replacement.
+    Validates the source file before overwriting."""
     src = backup_path(filename)
+    try:
+        src_conn = sqlite3.connect(src)
+        row = src_conn.execute('PRAGMA quick_check').fetchone()
+        src_conn.close()
+        if row is None or row[0] != 'ok':
+            raise ValueError(f'备份文件校验失败: {row[0] if row else "无法读取"}')
+    except sqlite3.DatabaseError as e:
+        raise ValueError(f'备份文件不是有效的 SQLite 数据库: {e}')
     if os.path.exists(DB_PATH):
         create_backup('before_restore')
     os.makedirs(DATA_DIR, exist_ok=True)
     shutil.copy2(src, DB_PATH)
     return DB_PATH
-
-
-def _path_within(root, path):
-    root_abs = os.path.abspath(root)
-    path_abs = os.path.abspath(path)
-    try:
-        return os.path.commonpath([root_abs, path_abs]) == root_abs
-    except ValueError:
-        return False
 
 
 def row_to_dict(row):
@@ -279,6 +359,46 @@ def create_contract(summary, field_values, docx_path):
             ),
         )
         return cur.lastrowid
+
+
+def create_contract_with_plans(summary, field_values, docx_path, plans):
+    """在单个事务中创建合同并批量插入付款计划，保证原子性。
+
+    返回 (contract_id, plan_count)。
+    """
+    now = _now()
+    status = _validate_choice(summary.get('status') or 'draft', CONTRACT_STATUSES, '合同状态')
+    values_json = json.dumps(field_values or {}, ensure_ascii=False, default=str)
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO contracts (
+                contract_no, title, counterparty, amount, sign_date, owner,
+                status, template_name, docx_path, values_json, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                summary.get('contract_no'),
+                summary.get('title') or '未命名合同',
+                summary.get('counterparty'),
+                summary.get('amount'),
+                summary.get('sign_date'),
+                summary.get('owner'),
+                status,
+                summary.get('template_name'),
+                docx_path,
+                values_json,
+                now,
+                now,
+            ),
+        )
+        contract_id = cur.lastrowid
+        plan_count = 0
+        if plans:
+            for plan in plans:
+                _insert_payment_plan_impl(conn, contract_id, plan)
+                plan_count += 1
+        return contract_id, plan_count
 
 
 def update_contract(contract_id, data):
@@ -325,10 +445,11 @@ def get_contract(contract_id):
 
 
 def list_contracts(q='', status='', page=1, per_page=20):
-    base_sql = """
-        FROM contracts c
-        LEFT JOIN payment_plans p ON p.contract_id = c.id
+    """列出合同台账，支持关键词搜索和状态筛选。
+
+    使用 EXISTS 子查询替代 LEFT JOIN 以避免支付计划行膨胀。
     """
+    base_sql = "FROM contracts c"
     clauses = []
     params = []
     if q:
@@ -336,7 +457,8 @@ def list_contracts(q='', status='', page=1, per_page=20):
         clauses.append(
             '(c.contract_no LIKE ? OR c.title LIKE ? OR c.counterparty LIKE ? '
             'OR c.owner LIKE ? OR c.values_json LIKE ? '
-            'OR p.condition_text LIKE ? OR p.source_text LIKE ? OR p.phase_name LIKE ?)'
+            'OR EXISTS (SELECT 1 FROM payment_plans p WHERE p.contract_id = c.id '
+            'AND (p.condition_text LIKE ? OR p.source_text LIKE ? OR p.phase_name LIKE ?)))'
         )
         params.extend([like] * 8)
     if status:
@@ -346,29 +468,30 @@ def list_contracts(q='', status='', page=1, per_page=20):
     if clauses:
         where = ' WHERE ' + ' AND '.join(clauses)
 
-    count_sql = f'SELECT COUNT(DISTINCT c.id) {base_sql}{where}'
+    count_sql = f'SELECT COUNT(*) {base_sql}{where}'
     with get_conn() as conn:
         total = conn.execute(count_sql, params).fetchone()[0]
 
     offset = max(0, (page - 1) * per_page)
     sql = f"""
         SELECT c.*,
-               COUNT(p.id) AS plan_count,
-               SUM(CASE WHEN p.confirm_status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
-               SUM(CASE WHEN p.confirm_status = 'confirmed'
-                         AND p.payment_status != 'paid' THEN 1 ELSE 0 END) AS payable_count
+               (SELECT COUNT(*) FROM payment_plans p WHERE p.contract_id = c.id) AS plan_count,
+               (SELECT COUNT(*) FROM payment_plans p WHERE p.contract_id = c.id
+                  AND p.confirm_status = 'pending') AS pending_count,
+               (SELECT COUNT(*) FROM payment_plans p WHERE p.contract_id = c.id
+                  AND p.confirm_status = 'confirmed' AND p.payment_status != 'paid') AS payable_count
         {base_sql}{where}
-        GROUP BY c.id ORDER BY c.created_at DESC
-        LIMIT {int(per_page)} OFFSET {int(offset)}
+        ORDER BY c.created_at DESC
+        LIMIT ? OFFSET ?
     """
     with get_conn() as conn:
-        rows = conn.execute(sql, params).fetchall()
+        rows = conn.execute(sql, [*params, per_page, offset]).fetchall()
     return {
         'rows': [row_to_dict(r) for r in rows],
         'total': total,
         'page': page,
         'per_page': per_page,
-        'pages': max(1, -(-total // per_page)),
+        'pages': (total + per_page - 1) // per_page or 1,
     }
 
 
@@ -414,10 +537,55 @@ def insert_payment_plan(contract_id, plan):
 
 
 def insert_payment_plans(contract_id, plans):
-    ids = []
-    for plan in plans or []:
-        ids.append(insert_payment_plan(contract_id, plan))
-    return ids
+    """批量插入付款计划 —— 在单个事务内完成，保证原子性。"""
+    if not plans:
+        return []
+    with get_conn() as conn:
+        ids = []
+        for plan in plans:
+            ids.append(_insert_payment_plan_impl(conn, contract_id, plan))
+        return ids
+
+
+def _insert_payment_plan_impl(conn, contract_id, plan):
+    """在已有连接中插入单条付款计划（由 insert_payment_plans 调用）"""
+    now = _now()
+    payment_type = _validate_choice(plan.get('payment_type') or 'conditional', PAYMENT_TYPES, '付款类型')
+    confidence = _validate_choice(plan.get('confidence') or 'low', CONFIDENCE_LEVELS, '置信度')
+    confirm_status = _validate_choice(plan.get('confirm_status') or 'pending', CONFIRM_STATUSES, '确认状态')
+    payment_status = _validate_choice(plan.get('payment_status') or 'unpaid', PAYMENT_STATUSES, '付款状态')
+    cur = conn.execute(
+        """
+        INSERT INTO payment_plans (
+            contract_id, phase_name, payment_type, trigger_event, trigger_days,
+            expected_trigger_date, due_date, ratio, due_amount, paid_amount,
+            paid_date, condition_text, source_text, confidence, confirm_status,
+            payment_status, remark, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            contract_id,
+            plan.get('phase_name'),
+            payment_type,
+            plan.get('trigger_event'),
+            plan.get('trigger_days'),
+            plan.get('expected_trigger_date'),
+            plan.get('due_date'),
+            plan.get('ratio'),
+            plan.get('due_amount'),
+            plan.get('paid_amount') or 0,
+            plan.get('paid_date'),
+            plan.get('condition_text'),
+            plan.get('source_text'),
+            confidence,
+            confirm_status,
+            payment_status,
+            plan.get('remark'),
+            now,
+            now,
+        ),
+    )
+    return cur.lastrowid
 
 
 def list_payment_plans(contract_id=None, confirm_status='', payment_status='',
@@ -457,16 +625,16 @@ def list_payment_plans(contract_id=None, confirm_status='', payment_status='',
                    c.amount AS contract_amount
             {base_sql}{where}
             ORDER BY COALESCE(p.due_date, '9999-12-31'), p.id
-            LIMIT {int(per_page)} OFFSET {int(offset)}
+            LIMIT ? OFFSET ?
         """
         with get_conn() as conn:
-            rows = conn.execute(sql, params).fetchall()
+            rows = conn.execute(sql, [*params, per_page, offset]).fetchall()
         return {
             'rows': [row_to_dict(r) for r in rows],
             'total': total,
             'page': page,
             'per_page': per_page,
-            'pages': max(1, -(-total // per_page)),
+            'pages': (total + per_page - 1) // per_page or 1,
         }
 
     sql = f"""
@@ -647,15 +815,15 @@ def batch_delete_contracts(ids):
     with get_conn() as conn:
         placeholders = ','.join('?' for _ in ids)
         conn.execute(
+            f'DELETE FROM contract_history WHERE contract_id IN ({placeholders})',
+            ids,
+        )
+        conn.execute(
             f'DELETE FROM payment_plans WHERE contract_id IN ({placeholders})',
             ids,
         )
         cur = conn.execute(
             f'DELETE FROM contracts WHERE id IN ({placeholders})',
-            ids,
-        )
-        conn.execute(
-            f'DELETE FROM contract_history WHERE contract_id IN ({placeholders})',
             ids,
         )
         return cur.rowcount
@@ -665,6 +833,7 @@ def batch_update_status(ids, status):
     """Batch update contract status."""
     if not ids:
         return 0
+    status = _validate_choice(status, CONTRACT_STATUSES, '合同状态')
     now = _now()
     with get_conn() as conn:
         placeholders = ','.join('?' for _ in ids)

@@ -8,6 +8,8 @@ import math
 import operator
 import re
 
+from utils.constants import FieldType
+
 # ── 安全运算白名单 ──────────────────────────
 _SAFE_OPS = {
     ast.Add: operator.add,
@@ -47,7 +49,15 @@ class _EvalVisitor(ast.NodeVisitor):
             op = _SAFE_OPS.get(type(node.op))
             if op is None:
                 raise FormulaError(f'不支持的运算符: {type(node.op).__name__}')
-            return _checked_number(op(self.visit(node.left), self.visit(node.right)))
+            left_val = self.visit(node.left)
+            right_val = self.visit(node.right)
+            try:
+                return _checked_number(op(left_val, right_val))
+            except ZeroDivisionError:
+                raise FormulaError(
+                    '除数为零，请检查公式中的分母变量是否为空、为零，'
+                    '或常量计算中出现除以零',
+                )
         elif isinstance(node, ast.UnaryOp):
             op = _SAFE_OPS.get(type(node.op))
             if op is None:
@@ -56,10 +66,12 @@ class _EvalVisitor(ast.NodeVisitor):
         elif isinstance(node, ast.Name):
             if node.id in self.context:
                 val = self.context[node.id]
+                if val is None or val == '':
+                    raise FormulaError(f'变量 {node.id} 未设置')
                 try:
                     return _checked_number(float(val))
                 except (ValueError, TypeError):
-                    return 0
+                    raise FormulaError(f'变量 {node.id} 的值 "{val}" 不是有效数字')
             raise FormulaError(f'未找到变量: {node.id}')
         elif isinstance(node, ast.Call):
             func_name = node.func.id if isinstance(node.func, ast.Name) else ''
@@ -245,8 +257,9 @@ def sort_fields_by_dependency(fields):
         fields: 字段定义列表，每个含 key, field_type, formula, depends_on 等
     """
     # 分离输入字段和计算字段
-    input_fields = [f for f in fields if f.get('field_type') not in ('calculated',)]
-    calc_fields = [f for f in fields if f.get('field_type') == 'calculated']
+    calc_value = FieldType.CALCULATED.value
+    input_fields = [f for f in fields if f.get('field_type') != calc_value]
+    calc_fields = [f for f in fields if f.get('field_type') == calc_value]
 
     # 构建依赖图
     calc_by_key = {f['key']: f for f in fields if f.get('key')}
@@ -289,15 +302,36 @@ def sort_fields_by_dependency(fields):
 
 
 def _get_calc_deps(field):
-    """获取计算字段的依赖列表"""
+    """获取计算字段的依赖列表（单次 AST walk，避免重复解析）"""
     formula = field.get('formula', '')
-    # 从公式中提取变量名 (不含 SUM() 等函数名)
     deps = set()
     tree = _parse_formula(formula)
-    _ValidateVisitor().visit(tree)
+    # 单次遍历同时完成：变量提取 + 基础安全校验
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id not in _SAFE_FUNCS:
             deps.add(node.id)
+        elif isinstance(node, ast.Constant):
+            if not isinstance(node.value, (int, float)) or isinstance(node.value, bool):
+                raise FormulaError('公式只允许数字常量')
+        elif isinstance(node, ast.BinOp):
+            if type(node.op) not in _SAFE_OPS:
+                raise FormulaError(f'不支持的运算符: {type(node.op).__name__}')
+        elif isinstance(node, ast.UnaryOp):
+            if type(node.op) not in _SAFE_OPS:
+                raise FormulaError(f'不支持的运算符: {type(node.op).__name__}')
+        elif isinstance(node, ast.Call):
+            func_name = node.func.id if isinstance(node.func, ast.Name) else ''
+            if func_name not in _SAFE_FUNCS:
+                raise FormulaError(f'不支持的函数: {func_name}')
+            if node.keywords:
+                raise FormulaError('函数不支持关键字参数')
+            if len(node.args) > MAX_FUNC_ARGS:
+                raise FormulaError('函数参数过多')
+        elif isinstance(node, ast.List):
+            if len(node.elts) > MAX_LIST_ITEMS:
+                raise FormulaError('列表元素过多')
+        elif not isinstance(node, (ast.Expression, ast.Name, ast.Module)):
+            raise FormulaError(f'不支持的表达式: {type(node).__name__}')
     field_deps = field.get('depends_on', [])
     deps.update(field_deps)
     return deps

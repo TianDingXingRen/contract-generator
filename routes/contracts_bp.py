@@ -4,18 +4,17 @@ import os
 import uuid
 import json
 import zipfile
-import traceback
 from datetime import date
 
 from flask import render_template, request, redirect, url_for, send_file, session
 
 import template_def
-import docx_builder
-import field_eval
 import ledger_store
 import pdf_exporter
+import xlsx_exporter
 from utils import helpers
-from utils.security import MAX_TABLE_ROWS, MAX_BATCH_CONTRACTS, MAX_COUNTERPARTY_LENGTH, limit_text
+from utils.generation_utils import generate_docx_document
+from utils.security import MAX_BATCH_CONTRACTS, MAX_COUNTERPARTY_LENGTH, limit_text
 from utils.logger import get_logger
 
 
@@ -35,8 +34,7 @@ def register(app):
         recent_templates = template_def.list_templates()[:5]
         autostart = helpers.autostart_status()
 
-        status_labels = {'draft': '草稿', 'signed': '已签订', 'active': '执行中',
-                         'completed': '已完成', 'void': '已作废'}
+        status_labels = helpers.CONTRACT_STATUS_LABELS
 
         return render_template('index.html',
             contract_stats=contract_stats,
@@ -105,50 +103,26 @@ def register(app):
         output_name = f'{os.path.splitext(raw_name)[0]}_已生成.docx'
         output_path = os.path.join(helpers.OUTPUT_FOLDER, f'{sid}_{uuid.uuid4().hex[:8]}_output.docx')
 
+        template_path = ''
         if source_docx:
             try:
                 template_path = helpers.safe_uploaded_docx_path(source_docx)
             except ValueError as e:
                 return str(e), 400
-            if not os.path.exists(template_path):
-                return '找不到模板源文件，文件可能已被清理', 404
 
-            from docx import Document
-            doc = Document(template_path)
-
-            ordered_fields = helpers.docx_write_order(fields)
-
-            generation_errors = []
-            for field in ordered_fields:
-                ftype = field['field_type']
-                key = field['key']
-                location = field.get('location', {})
-
-                if ftype == 'table':
-                    try:
-                        docx_builder.apply_table_field(doc, field, field_values.get(key, []))
-                    except Exception as e:
-                        generation_errors.append(f'{field.get("label", key)} 写入失败：{e}')
-                        get_logger().error('Table field write failed: %s', e, exc_info=True)
-                else:
-                    try:
-                        docx_builder.apply_text_field(doc, location, field_values.get(key, ''), field.get('label', ''), key)
-                    except Exception as e:
-                        generation_errors.append(f'{field.get("label", key)} 写入失败：{e}')
-                        get_logger().error('Text field write failed: %s', e, exc_info=True)
-
-            if generation_errors:
-                return '合同生成失败：\n' + '\n'.join(generation_errors), 500
-
-            doc.save(output_path)
-        else:
-            docx_builder.generate_from_scratch(tpl.data, field_values, output_path)
+        gen_errors, output_path = generate_docx_document(
+            tpl.data, fields, field_values, template_path, output_path
+        )
+        if gen_errors:
+            return '合同生成失败：\n' + '\n'.join(gen_errors), 500
 
         contract_id = None
+        ledger_error = ''
         try:
             contract_id = helpers.create_ledger_record(tpl, fields, field_values, output_path)
         except Exception as e:
             get_logger().error('Ledger save failed: %s', e, exc_info=True)
+            ledger_error = str(e)
 
         pdf_url = ''
         if request.form.get('generate_pdf') == '1':
@@ -169,6 +143,8 @@ def register(app):
         if contract_id:
             response.headers['X-Contract-Id'] = str(contract_id)
             response.headers['X-Contract-Detail-Url'] = url_for('contract_detail', contract_id=contract_id)
+        if ledger_error:
+            response.headers['X-Ledger-Error'] = ledger_error[:500]
         if pdf_url:
             response.headers['X-PDF-Url'] = pdf_url
         return response
@@ -225,13 +201,10 @@ def register(app):
             template_path = helpers.safe_uploaded_docx_path(source_docx) if source_docx else ''
         except ValueError as e:
             return str(e), 400
-        if source_docx and not os.path.exists(template_path):
-            return '找不到模板源文件，文件可能已被清理', 404
 
-        ordered_fields = helpers.docx_write_order(fields)
-
-        zip_path = os.path.join(helpers.OUTPUT_FOLDER, f'{sid}_batch.zip')
+        zip_path = os.path.join(helpers.OUTPUT_FOLDER, f'{sid}_{uuid.uuid4().hex[:8]}_batch.zip')
         gen_errors = []
+        batch_temp_files = []
         with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
             for idx, counterparty in enumerate(counterparties):
                 batch_values = dict(field_values)
@@ -241,33 +214,27 @@ def register(app):
                 suffix = helpers.safe_filename_part(counterparty, f'contract_{idx + 1}')[:30]
                 out_path = os.path.join(helpers.OUTPUT_FOLDER, f'{sid}_batch_{idx}_{suffix}.docx')
 
-                if source_docx:
-                    from docx import Document
-                    doc = Document(template_path)
-                    for field in ordered_fields:
-                        ftype = field['field_type']
-                        key = field['key']
-                        location = field.get('location', {})
-                        if ftype == 'table':
-                            try:
-                                docx_builder.apply_table_field(doc, field, batch_values.get(key, []))
-                            except Exception as e:
-                                gen_errors.append(f'{counterparty}: {field.get("label", key)} 写入失败: {e}')
-                        else:
-                            try:
-                                docx_builder.apply_text_field(doc, location, batch_values.get(key, ''), field.get('label', ''), key)
-                            except Exception as e:
-                                gen_errors.append(f'{counterparty}: {field.get("label", key)} 写入失败: {e}')
-                    doc.save(out_path)
-                else:
-                    docx_builder.generate_from_scratch(tpl.data, batch_values, out_path)
+                doc_errors, out_path = generate_docx_document(
+                    tpl.data, fields, batch_values, template_path, out_path
+                )
+                for doc_err in doc_errors:
+                    gen_errors.append(f'{counterparty}: {doc_err}')
 
                 try:
                     helpers.create_ledger_record(tpl, fields, batch_values, out_path)
                 except Exception as e:
+                    get_logger().error('Batch ledger save failed for %s: %s', counterparty, e, exc_info=True)
                     gen_errors.append(f'{counterparty}: 台账入账失败 - {e}')
 
                 zf.write(out_path, f'{helpers.safe_filename_part(counterparty, f"contract_{idx + 1}")}_合同.docx')
+                batch_temp_files.append(out_path)
+
+        # 打包完成后即时清理中间 DOCX 文件
+        for tmp_path in batch_temp_files:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
         download_name = f'{tpl_name}_批量合同_{len(counterparties)}份.zip' if tpl_name else f'批量合同_{len(counterparties)}份.zip'
         response = send_file(
@@ -305,9 +272,8 @@ def register(app):
         status = request.args.get('status', '').strip()
         result = ledger_store.list_contracts(q=q, status=status, page=1, per_page=10000)
         contracts = result['rows']
-        filename = f'contracts_{date.today().strftime("%Y%m%d")}.xlsx'
+        filename = f'contracts_{date.today().strftime("%Y%m%d")}_{uuid.uuid4().hex[:8]}.xlsx'
         output_path = os.path.join(helpers.OUTPUT_FOLDER, filename)
-        import xlsx_exporter
         xlsx_exporter.export_contracts(output_path, contracts, title='合同台账')
         return send_file(
             output_path,
@@ -323,6 +289,8 @@ def register(app):
             ids = [int(i) for i in json.loads(ids_json)]
         except (json.JSONDecodeError, TypeError, ValueError):
             return '无效的 ID 列表', 400
+        if len(ids) > MAX_BATCH_CONTRACTS:
+            return f'单次不能超过 {MAX_BATCH_CONTRACTS} 条记录', 400
         count = ledger_store.batch_delete_contracts(ids)
         get_logger().info('Batch deleted %d contracts: %s', count, ids)
         return redirect(url_for('contract_ledger'))
@@ -337,6 +305,8 @@ def register(app):
             ids = [int(i) for i in json.loads(ids_json)]
         except (json.JSONDecodeError, TypeError, ValueError):
             return '无效的 ID 列表', 400
+        if len(ids) > MAX_BATCH_CONTRACTS:
+            return f'单次不能超过 {MAX_BATCH_CONTRACTS} 条记录', 400
         count = ledger_store.batch_update_status(ids, new_status)
         get_logger().info('Batch updated %d contracts to status %s', count, new_status)
         return redirect(url_for('contract_ledger'))
@@ -399,15 +369,18 @@ def register(app):
     def contract_update(contract_id):
         if not ledger_store.get_contract(contract_id):
             return '合同记录不存在', 404
+        new_status = request.form.get('status', 'draft').strip() or 'draft'
+        if new_status not in {'draft', 'signed', 'active', 'completed', 'void'}:
+            return '无效的状态值', 400
         try:
             ledger_store.update_contract(contract_id, {
                 'contract_no': request.form.get('contract_no', '').strip(),
                 'title': request.form.get('title', '').strip() or '未命名合同',
                 'counterparty': request.form.get('counterparty', '').strip(),
                 'amount': helpers.float_or_none(request.form.get('amount')),
-                'sign_date': helpers.normalize_date(request.form.get('sign_date')) or request.form.get('sign_date', '').strip(),
+                'sign_date': helpers.normalize_date(request.form.get('sign_date')) or '',
                 'owner': request.form.get('owner', '').strip(),
-                'status': request.form.get('status', 'draft').strip() or 'draft',
+                'status': new_status,
             })
         except ValueError as e:
             return str(e), 400

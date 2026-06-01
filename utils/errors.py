@@ -1,6 +1,6 @@
 """Unified error response helpers for AJAX and page requests."""
 
-from flask import request, flash, redirect, url_for, jsonify, render_template
+from flask import request, flash, redirect, url_for, jsonify
 
 
 def wants_json():

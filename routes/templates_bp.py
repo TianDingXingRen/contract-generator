@@ -8,16 +8,30 @@ from flask import render_template, request, redirect, url_for, session, jsonify,
 
 import template_def
 import field_eval
+import docx_builder
+from docx import Document
 from utils import helpers
 from utils.security import MAX_TEMPLATE_FIELDS, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, bounded_int, bounded_decimal_places, limit_text
 
 ALLOWED_EXTENSIONS = {'docx'}
 
 
+def _is_valid_docx(filepath):
+    """验证文件是否为合法的 DOCX (ZIP 格式) — 检查文件头魔数"""
+    try:
+        with open(filepath, 'rb') as f:
+            header = f.read(4)
+        return header == b'PK\x03\x04'
+    except Exception:
+        return False
+
+
 def register(app):
     @app.route('/create-template')
     def create_template():
-        style_sid = request.args.get('style_sid') or session.pop('style_sid', None)
+        style_sid = request.args.get('style_sid')
+        if not style_sid:
+            style_sid = session.pop('style_sid', None)
         stored_name = ''
         raw_name = ''
         detected_fields = []
@@ -56,6 +70,10 @@ def register(app):
         stored_name = f'{session_id}.{ext}'
         filepath = os.path.join(helpers.UPLOAD_FOLDER, stored_name)
         file.save(filepath)
+
+        if not _is_valid_docx(filepath):
+            os.remove(filepath)
+            return '文件不是有效的 DOCX 格式（需为 ZIP 压缩的 Office 文档）', 400
 
         try:
             detected_fields = helpers.detect_markers(filepath)
@@ -285,6 +303,8 @@ def register(app):
 
     @app.route('/template/<name>/preview', methods=['POST'])
     def template_preview(name):
+        if not name or name == 'None' or name == '未命名':
+            return '模板名称无效，请先保存模板', 400
         try:
             path = helpers.safe_template_path(name)
         except ValueError as e:
@@ -301,10 +321,12 @@ def register(app):
         for f in fields:
             key = f['key']
             if f.get('field_type') == 'table':
+                columns = f.get('columns', [])
                 rows = []
-                for c in f.get('columns', []):
-                    rows.append({c['key']: f'[{c["label"]}]' for c in f.get('columns', [])})
-                field_values[key] = rows[:2]
+                for _ in range(2):
+                    row = {col['key']: f'[{col["label"]}]' for col in columns}
+                    rows.append(row)
+                field_values[key] = rows
             else:
                 field_values[key] = f.get('default_value', '') or f.get('label', key)
 
@@ -318,7 +340,6 @@ def register(app):
                 return str(e), 400
             if not os.path.exists(template_path):
                 return '模板源文件不存在', 404
-            from docx import Document
             doc = Document(template_path)
             ordered_fields = helpers.docx_write_order(fields)
             for field in ordered_fields:
@@ -326,14 +347,11 @@ def register(app):
                 key = field.get('key')
                 location = field.get('location', {})
                 if ftype == 'table':
-                    import docx_builder
                     docx_builder.apply_table_field(doc, field, field_values.get(key, []))
                 else:
-                    import docx_builder
                     docx_builder.apply_text_field(doc, location, field_values.get(key, ''), field.get('label', ''), key)
             doc.save(output_path)
         else:
-            import docx_builder
             docx_builder.generate_from_scratch(tpl.data, field_values, output_path)
 
         return send_file(
@@ -350,14 +368,17 @@ def register(app):
 
     @app.route('/template/<name>/versions')
     def template_versions(name):
-        template_name = name.replace('.contract-template', '')
+        if name.endswith('.contract-template'):
+            template_name = name[:-len('.contract-template')]
+        else:
+            template_name = name
         versions = template_def.list_versions(template_name)
         return render_template('versions.html',
             template_name=template_name, versions=versions)
 
     @app.route('/template/<name>/versions/<version_filename>/restore', methods=['POST'])
     def template_version_restore(name, version_filename):
-        template_name = name.replace('.contract-template', '')
+        template_name = name[:-len('.contract-template')] if name.endswith('.contract-template') else name
         try:
             template_def.restore_version(template_name, version_filename)
         except FileNotFoundError as e:
@@ -415,9 +436,26 @@ def register(app):
         if errors:
             return jsonify({'success': False, 'message': '\n'.join(errors)}), 400
 
+        # Binding 预警：不阻断保存，仅在字段位置与源文档不匹配时发出警告
+        warnings_list = []
+        source_docx = tpl.data.get('source_docx', '')
+        if source_docx:
+            try:
+                docx_path = helpers.safe_uploaded_docx_path(source_docx)
+                binding_warnings = helpers.validate_template_source_bindings(fields, docx_path)
+                if binding_warnings:
+                    warnings_list = binding_warnings
+                    get_logger().warning('模板默认值保存时的 binding 预警：%s', '; '.join(binding_warnings))
+            except ValueError:
+                pass
+
         try:
             tpl.save(template_path_data)
         except Exception as e:
             return jsonify({'success': False, 'message': f'保存模板失败：{e}'}), 500
 
-        return jsonify({'success': True, 'message': '预制内容已保存到模板'})
+        return jsonify({
+            'success': True,
+            'message': '预制内容已保存到模板',
+            'warnings': warnings_list,
+        })

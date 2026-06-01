@@ -8,7 +8,11 @@ import os
 import re
 import shutil
 import time
+import logging
 from datetime import datetime
+
+from utils.security import path_within as _path_within
+from utils.constants import FieldType
 
 TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates')
 
@@ -25,7 +29,7 @@ class TemplateDef:
     """模板定义封装"""
 
     REQUIRED_FIELDS = {'format_version', 'template_name', 'source_docx', 'fields'}
-    VALID_FIELD_TYPES = {'text', 'textarea', 'select', 'table', 'calculated'}
+    VALID_FIELD_TYPES = {ft.value for ft in FieldType}
     VALID_LOCATION_TYPES = {'paragraph', 'table', 'table_cell'}
 
     def __init__(self, data=None):
@@ -64,12 +68,14 @@ class TemplateDef:
         _ensure_dir()
         self._path = path or self._path or self._default_path()
         _backup_before_save(self._path)
-        with open(self._path, 'w', encoding='utf-8') as f:
+        tmp = self._path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(self.data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, self._path)
         return self._path
 
     def _default_path(self):
-        name = re.sub(r'[^\w一-鿿]', '_', self.data.get('template_name', 'untitled'))
+        name = re.sub(r'[^\w\u4e00-\u9fff]', '_', self.data.get('template_name', 'untitled'))
         return os.path.join(TEMPLATES_DIR, f'{name}.contract-template')
 
     def validate(self):
@@ -81,46 +87,45 @@ class TemplateDef:
 
         if not isinstance(self.data.get('fields'), list):
             errors.append('fields 必须是数组')
-            raise TemplateValidationError('; '.join(errors))
-
-        seen_keys = set()
-        for i, f in enumerate(self.data['fields']):
-            key = f.get('key')
-            if not key:
-                errors.append(f'fields[{i}] 缺少 key')
-            elif key in seen_keys:
-                errors.append(f'fields[{i}] 字段 key 重复: {key}')
-            else:
-                seen_keys.add(key)
-            if not f.get('label'):
-                errors.append(f'fields[{i}] 缺少 label')
-            if f.get('field_type') not in self.VALID_FIELD_TYPES:
-                errors.append(f'fields[{i}] 无效的 field_type: {f.get("field_type")}')
-            if f.get('field_type') == 'select' and not f.get('options'):
-                errors.append(f'fields[{i}] select 类型缺少 options')
-            if f.get('field_type') == 'calculated':
-                if not f.get('formula'):
-                    errors.append(f'fields[{i}] calculated 类型缺少 formula')
-            if f.get('field_type') == 'table':
-                if not f.get('columns'):
-                    errors.append(f'fields[{i}] table 类型缺少 columns')
+        else:
+            seen_keys = set()
+            for i, f in enumerate(self.data['fields']):
+                key = f.get('key')
+                if not key:
+                    errors.append(f'fields[{i}] 缺少 key')
+                elif key in seen_keys:
+                    errors.append(f'fields[{i}] 字段 key 重复: {key}')
                 else:
-                    col_keys = set()
-                    for ci, col in enumerate(f.get('columns', [])):
-                        col_key = col.get('key')
-                        if not col_key:
-                            errors.append(f'fields[{i}].columns[{ci}] 缺少 key')
-                        elif col_key in col_keys:
-                            errors.append(f'fields[{i}].columns[{ci}] 列 key 重复: {col_key}')
-                        else:
-                            col_keys.add(col_key)
-                        if not col.get('label'):
-                            errors.append(f'fields[{i}].columns[{ci}] 缺少 label')
-                        if col.get('field_type') == 'calculated' and not col.get('formula'):
-                            errors.append(f'fields[{i}].columns[{ci}] calculated 类型缺少 formula')
-            loc = f.get('location', {})
-            if loc.get('type') not in self.VALID_LOCATION_TYPES:
-                errors.append(f'fields[{i}] 无效的 location.type: {loc.get("type")}')
+                    seen_keys.add(key)
+                if not f.get('label'):
+                    errors.append(f'fields[{i}] 缺少 label')
+                if f.get('field_type') not in self.VALID_FIELD_TYPES:
+                    errors.append(f'fields[{i}] 无效的 field_type: {f.get("field_type")}')
+                if f.get('field_type') == 'select' and not f.get('options'):
+                    errors.append(f'fields[{i}] select 类型缺少 options')
+                if f.get('field_type') == 'calculated':
+                    if not f.get('formula'):
+                        errors.append(f'fields[{i}] calculated 类型缺少 formula')
+                if f.get('field_type') == 'table':
+                    if not f.get('columns'):
+                        errors.append(f'fields[{i}] table 类型缺少 columns')
+                    else:
+                        col_keys = set()
+                        for ci, col in enumerate(f.get('columns', [])):
+                            col_key = col.get('key')
+                            if not col_key:
+                                errors.append(f'fields[{i}].columns[{ci}] 缺少 key')
+                            elif col_key in col_keys:
+                                errors.append(f'fields[{i}].columns[{ci}] 列 key 重复: {col_key}')
+                            else:
+                                col_keys.add(col_key)
+                            if not col.get('label'):
+                                errors.append(f'fields[{i}].columns[{ci}] 缺少 label')
+                            if col.get('field_type') == 'calculated' and not col.get('formula'):
+                                errors.append(f'fields[{i}].columns[{ci}] calculated 类型缺少 formula')
+                loc = f.get('location', {})
+                if loc.get('type') not in self.VALID_LOCATION_TYPES:
+                    errors.append(f'fields[{i}] 无效的 location.type: {loc.get("type")}')
 
         if not errors:
             try:
@@ -174,6 +179,8 @@ def list_templates():
                 'modified': time.strftime('%Y-%m-%d %H:%M', time.localtime(stat.st_mtime)),
             })
         except Exception:
+            logging.getLogger('contract_tool').warning(
+                '模板文件 %s 加载失败，将使用部分信息展示', fname, exc_info=True)
             templates.append({
                 'path': path,
                 'name': fname.replace('.contract-template', ''),
@@ -207,20 +214,11 @@ VERSIONS_DIR = 'versions'
 
 
 def _safe_template_stem(template_name):
-    safe = re.sub(r'[^\w一-鿿.-]', '_', str(template_name or ''))
+    safe = re.sub(r'[^\w\u4e00-\u9fff.-]', '_', str(template_name or ''))
     safe = safe.strip(' .')
     if not safe or safe in {'.', '..'}:
         raise ValueError('模板名称无效')
     return safe
-
-
-def _path_within(root, path):
-    root_abs = os.path.abspath(root)
-    path_abs = os.path.abspath(path)
-    try:
-        return os.path.commonpath([root_abs, path_abs]) == root_abs
-    except ValueError:
-        return False
 
 
 def _versions_dir(template_name):
@@ -228,8 +226,10 @@ def _versions_dir(template_name):
     return os.path.join(TEMPLATES_DIR, VERSIONS_DIR, safe)
 
 
+_MAX_VERSIONS_PER_TEMPLATE = 50  # 每个模板最多保留的历史版本数
+
 def _backup_before_save(path):
-    """如果文件已存在且有内容，备份到版本目录"""
+    """如果文件已存在且有内容，备份到版本目录，超出上限时清理旧版本"""
     if not os.path.exists(path):
         return
     try:
@@ -242,8 +242,19 @@ def _backup_before_save(path):
         backup = os.path.join(vdir, f'{ts}.contract-template')
         with open(backup, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
+        # 清理超出上限的旧版本（按文件名降序，最旧的在前）
+        existing = sorted(
+            [f for f in os.listdir(vdir) if f.endswith('.contract-template')],
+            reverse=True,
+        )
+        for old_file in existing[_MAX_VERSIONS_PER_TEMPLATE:]:
+            try:
+                os.remove(os.path.join(vdir, old_file))
+            except OSError:
+                pass
     except Exception:
-        pass
+        logging.getLogger('contract_tool').warning(
+            '保存前版本备份失败: %s', path, exc_info=True)
 
 
 def list_versions(template_name):
@@ -290,10 +301,13 @@ def restore_version(template_name, version_filename):
         raise FileNotFoundError(f'模板文件不存在: {template_name}')
     if os.path.exists(main_path):
         before_restore = os.path.join(vdir,
-            datetime.now().strftime('%Y%m%d_%H%M%S') + '_before_restore.contract-template')
+            datetime.now().strftime('%Y%m%d_%H%M%S_%f') + '_before_restore.contract-template')
         try:
             shutil.copy2(main_path, before_restore)
         except Exception:
-            pass
+            logging.getLogger('contract_tool').warning(
+                '版本回滚前备份当前模板失败: %s', template_name, exc_info=True)
+    with open(src, 'r', encoding='utf-8') as f:
+        json.load(f)
     shutil.copy2(src, main_path)
     return main_path

@@ -8,6 +8,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import app as app_module
 import ledger_store
 import template_def
+from utils.generation_utils import next_month_range
 
 
 TEMPLATE_CANDIDATES = [
@@ -15,85 +16,24 @@ TEMPLATE_CANDIDATES = [
     '订货.contract-template',
 ]
 
-CN_DIGITS = '零壹贰叁肆伍陆柒捌玖'
-CN_UNITS = ['', '拾', '佰', '仟']
-CN_GROUPS = ['', '万', '亿']
-
-
-def money(value):
-    return Decimal(str(value)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-
-
-def wan_to_yuan(value):
-    return money(Decimal(str(value)) * Decimal('10000'))
-
-
-def cn_integer(num):
-    if num == 0:
-        return '零'
-    groups = []
-    while num:
-        groups.append(num % 10000)
-        num //= 10000
-    parts = []
-    zero_between = False
-    for gi in range(len(groups) - 1, -1, -1):
-        group = groups[gi]
-        if group == 0:
-            zero_between = True
-            continue
-        if parts and (zero_between or group < 1000):
-            parts.append('零')
-        zero_between = False
-        text = ''
-        zero_inside = False
-        for pos in range(3, -1, -1):
-            unit_value = 10 ** pos
-            digit = group // unit_value
-            group %= unit_value
-            if digit:
-                if zero_inside:
-                    text += '零'
-                    zero_inside = False
-                text += CN_DIGITS[digit] + CN_UNITS[pos]
-            elif text:
-                zero_inside = True
-        parts.append(text + CN_GROUPS[gi])
-    return ''.join(parts)
-
-
-def cn_money(yuan):
-    cents = int((Decimal(str(yuan)) * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
-    integer = cents // 100
-    jiao = cents // 10 % 10
-    fen = cents % 10
-    result = cn_integer(integer) + '元'
-    if jiao == 0 and fen == 0:
-        return result + '整'
-    if jiao:
-        result += CN_DIGITS[jiao] + '角'
-    if fen:
-        if not jiao:
-            result += '零'
-        result += CN_DIGITS[fen] + '分'
-    return result
-
-
-def product_total(rows):
-    total = Decimal('0')
-    for row in rows:
-        subtotal = money(Decimal(str(row['qty'])) * Decimal(str(row['unit_price'])))
-        row['subtotal'] = str(subtotal)
-        total += subtotal
-    return money(total)
-
 
 def find_template():
+    """按关键词优先级查找模板，所有模板均不存在时才报错"""
+    # 先尝试硬编码的候选
     for filename in TEMPLATE_CANDIDATES:
         path = os.path.join(template_def.TEMPLATES_DIR, filename)
         if os.path.exists(path):
             return filename, template_def.TemplateDef.load(path)
-    raise FileNotFoundError('未找到订货合同模板')
+
+    # 回退：扫描所有模板，优先选择字段数最多的（最完整的模板）
+    all_templates = template_def.list_templates()
+    if not all_templates:
+        raise FileNotFoundError('未找到任何合同模板，请先创建模板并上传样式文档')
+
+    # 按 field_count 降序排列，优先选择最完整的模板
+    all_templates.sort(key=lambda t: t['field_count'], reverse=True)
+    best = all_templates[0]
+    return best['filename'], template_def.TemplateDef.load(best['path'])
 
 
 CASES = [
@@ -313,7 +253,7 @@ def main():
             'detail_url': resp.headers.get('X-Contract-Detail-Url'),
         })
 
-    start, end = app_module._next_month_range()
+    start, end = next_month_range()
     next_demo_rows = [
         row for row in ledger_store.next_month_payment_plans(start, end)
         if str(row.get('contract_no', '')).startswith('DEMO-DH-2026-')

@@ -5,8 +5,10 @@ clear dates and percentages are used when present, fuzzy clauses stay pending
 with their original text preserved for manual review.
 """
 
+import math
 import re
 from datetime import datetime, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 
 from docx import Document
 
@@ -238,11 +240,31 @@ def _extract_ratios(text):
 
 def _extract_amounts(text):
     amounts = []
-    pattern = r'(?:人民币|RMB|￥)?\s*([0-9][0-9,]*(?:\.\d+)?)\s*(万元|元)'
+    pattern = r'(?:人民币|RMB|￥)?\s*([0-9][0-9,]*(?:\.\d+)?)\s*(亿元|万元|千元|百元|元)'
     for m in re.finditer(pattern, text, re.I):
-        value = float(m.group(1).replace(',', ''))
-        if m.group(2) == '万元':
+        # 排除已支付/已预付/实付等上下文
+        prefix = text[max(0, m.start() - 10):m.start()]
+        if any(kw in prefix for kw in ('已付', '已支付', '已预付', '实付', '扣减')):
+            continue
+        raw = m.group(1).replace(',', '')
+        # 拒绝超大数字（防止 float overflow → inf）
+        if len(raw.replace('.', '')) > 15:
+            continue
+        try:
+            value = float(raw)
+        except (ValueError, OverflowError):
+            continue
+        if not math.isfinite(value):
+            continue
+        unit = m.group(2)
+        if unit == '亿元':
+            value *= 100000000
+        elif unit == '万元':
             value *= 10000
+        elif unit == '千元':
+            value *= 1000
+        elif unit == '百元':
+            value *= 100
         amounts.append(round(value, 2))
     return amounts
 
@@ -255,24 +277,30 @@ def _extract_days(text):
 
 
 def _extract_date(text, sign_date=''):
-    patterns = [
-        r'(20\d{2})[年/-](\d{1,2})[月/-](\d{1,2})日?',
-        r'(\d{1,2})月(\d{1,2})日',
-    ]
-    for pattern in patterns:
-        m = re.search(pattern, text)
-        if not m:
-            continue
-        if len(m.groups()) == 3:
-            year, month, day = m.groups()
-        else:
-            year = (sign_date or '')[:4] or str(datetime.now().year)
-            month, day = m.groups()
+    from utils.helpers import normalize_date
+    result = normalize_date(text)
+    if result:
+        return result
+
+    m = re.search(r'(\d{1,2})月(\d{1,2})日', text)
+    if m:
+        year = (sign_date or '')[:4] or str(datetime.now().year)
+        month, day = m.groups()
         try:
             return datetime(int(year), int(month), int(day)).strftime('%Y-%m-%d')
         except ValueError:
             return ''
     return ''
+
+
+def _safe_float(val, default=0.0):
+    """安全转换为浮点数，失败返回默认值。"""
+    if val is None:
+        return default
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return default
 
 
 def _trim_plans(plans, contract_amount):
@@ -288,10 +316,10 @@ def _trim_plans(plans, contract_amount):
         cleaned.append(plan)
 
     try:
-        contract_total = float(contract_amount) if contract_amount is not None else None
-    except (TypeError, ValueError):
-        contract_total = None
-    if not contract_total:
+        contract_total = Decimal(str(contract_amount))
+    except Exception:
+        return cleaned
+    if contract_total <= 0:
         return cleaned
 
     def score(plan):
@@ -311,20 +339,35 @@ def _trim_plans(plans, contract_amount):
             value += 1
         return value
 
-    amount_plans = [p for p in cleaned if p.get('due_amount') is not None]
-    total_due = sum(float(p.get('due_amount') or 0) for p in amount_plans)
-    if total_due <= contract_total * 1.05:
+    # 使用 Decimal 精确求和与比较，容差 5%
+    total_due = Decimal('0')
+    for p in cleaned:
+        amt = p.get('due_amount')
+        if amt is not None:
+            total_due += Decimal(str(amt))
+    tolerance = contract_total * Decimal('0.05')
+    if total_due <= contract_total + tolerance:
         return cleaned
 
     selected = []
-    running = 0
+    running = Decimal('0')
     for plan in sorted(cleaned, key=score, reverse=True):
-        amount = float(plan.get('due_amount') or 0)
-        if amount and running + amount > contract_total * 1.05:
+        amt = Decimal(str(_safe_float(plan.get('due_amount'))))
+        if amt and running + amt > contract_total + tolerance:
             continue
         selected.append(plan)
-        running += amount
-    selected.sort(key=lambda p: (p.get('due_date') or '9999-12-31', p.get('id') or 0))
+        running += amt
+    # 贪心裁剪后结果为空时回退到原始列表，避免静默丢失所有计划
+    if not selected and cleaned:
+        import logging
+        logging.getLogger('contract_tool').warning(
+            '付款计划裁剪后结果为空（合同金额=%s, 原计划数=%d），保留全部计划待人工确认',
+            contract_total, len(cleaned),
+        )
+        cleaned.sort(key=lambda p: (p.get('due_date') or '9999-12-31', p.get('source_text') or ''))
+        return cleaned
+    # 按 due_date 排序，若相同则按 source_text 保证稳定性
+    selected.sort(key=lambda p: (p.get('due_date') or '9999-12-31', p.get('source_text') or ''))
     return selected
 
 
@@ -389,22 +432,41 @@ def _add_days(date_text, days):
 
 
 def _parse_cn_number(text):
+    """解析中文数字字符串，支持 百/千/万/亿。
+
+    示例: "一百二十" → 120, "五万三千" → 53000,
+          "一亿二千三百万" → 123000000
+    """
     if re.fullmatch(r'\d+(?:\.\d+)?', text):
         return float(text)
+
     digit_map = {
         '零': 0, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4,
         '五': 5, '六': 6, '七': 7, '八': 8, '九': 9,
     }
-    if text == '十':
-        return 10
-    if '十' in text:
-        left, _, right = text.partition('十')
-        tens = digit_map.get(left, 1) if left else 1
-        ones = digit_map.get(right, 0) if right else 0
-        return tens * 10 + ones
-    total = 0
+    # 单位：十/百/千 在万以下累积，万/亿 作为分段边界
+    unit_map = {'十': 10, '百': 100, '千': 1000}
+    section_units = {'万': 10000, '亿': 100000000}
+
+    result = 0      # 亿/万级别累计
+    section = 0      # 当前万以下段的累计
+    digit = 0        # 当前读取的数字
+
     for ch in text:
-        if ch not in digit_map:
-            return None
-        total = total * 10 + digit_map[ch]
-    return total
+        if ch in digit_map:
+            digit = digit_map[ch]
+        elif ch in unit_map:
+            section += (digit or 1) * unit_map[ch]
+            digit = 0
+        elif ch in section_units:
+            section = (section + digit) * section_units[ch]
+            result += section
+            section = 0
+            digit = 0
+        elif ch == '零':
+            digit = 0  # 零不改变数值，只占位
+        else:
+            return None  # 无法识别的字符
+
+    result += section + digit
+    return float(result) if result > 0 else None

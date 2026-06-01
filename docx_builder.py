@@ -5,13 +5,26 @@
 也支持从模板定义直接生成新文档。
 """
 
+import logging
 from copy import deepcopy
 import re
 from docx import Document
 from docx.oxml.ns import qn
-from docx.shared import Pt, Inches, Cm
+from docx.shared import Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
+
+
+_log = logging.getLogger('contract_tool')
+
+
+class DocxBuildError(ValueError):
+    """DOCX 文档写入错误，携带字段上下文信息"""
+
+    def __init__(self, message, field_label='', field_key=''):
+        self.field_label = field_label
+        self.field_key = field_key
+        super().__init__(message)
 
 
 def apply_text_field(doc, location, value, field_label='', field_key=''):
@@ -24,13 +37,28 @@ def apply_text_field(doc, location, value, field_label='', field_key=''):
         field_label: 字段标签，用于无占位符时的回退匹配
         field_key: 字段 key，用于无占位符时的回退匹配
     """
-    loc_type = location.get('type')
-    if loc_type == 'paragraph':
-        _apply_to_paragraph(doc, location, str(value), field_label, field_key)
-    elif loc_type == 'table_cell':
-        _apply_to_table_cell(doc, location, str(value))
-    else:
-        raise ValueError(f'不支持的 location 类型: {loc_type}')
+    try:
+        loc_type = location.get('type')
+        if loc_type == 'paragraph':
+            _apply_to_paragraph(doc, location, str(value), field_label, field_key)
+        elif loc_type == 'table_cell':
+            _apply_to_table_cell(doc, location, str(value))
+        else:
+            raise DocxBuildError(
+                f'不支持的位置类型: {loc_type}',
+                field_label, field_key,
+            )
+    except DocxBuildError:
+        raise
+    except Exception as e:
+        _log.error(
+            '文本字段写入失败: %s(%s), error=%s',
+            field_label, field_key, e, exc_info=True,
+        )
+        raise DocxBuildError(
+            f'"{field_label or field_key}" 写入失败: {e}',
+            field_label, field_key,
+        ) from e
 
 
 def _apply_to_paragraph(doc, location, value, field_label='', field_key=''):
@@ -41,7 +69,10 @@ def _apply_to_paragraph(doc, location, value, field_label='', field_key=''):
 
     para = _find_para_by_index(body, body_index)
     if para is None:
-        raise ValueError(f'未找到 body_index {body_index} 对应的段落')
+        raise DocxBuildError(
+            f'未找到 body_index {body_index} 对应的段落',
+            field_label, field_key,
+        )
 
     if placeholder:
         _replace_in_para(para, placeholder, value)
@@ -55,7 +86,6 @@ def _apply_to_paragraph(doc, location, value, field_label='', field_key=''):
             return
 
     # 正则回退：搜索段落中的所有 {xxx} 标记，匹配标签或 key
-    import re
     for m in re.finditer(r'\{([^}]+)\}', full_text):
         content = m.group(1).strip()
         if content == field_label or content == field_key:
@@ -63,6 +93,9 @@ def _apply_to_paragraph(doc, location, value, field_label='', field_key=''):
             return
 
     # 最后回退：在第一个 run 的末尾追加
+    _log.warning(
+        '字段 %s(%s) 在段落中未找到占位符，已追加到末尾，请检查模板',
+        field_label, field_key)
     t_elems = list(para.iter(qn('w:t')))
     if t_elems:
         t_elems[-1].text = (t_elems[-1].text or '') + value
@@ -77,15 +110,16 @@ def _apply_to_table_cell(doc, location, value):
 
     tables = doc.tables
     if table_index < 0 or table_index >= len(tables):
-        raise ValueError(f'未找到 table_index {table_index}')
-
+        raise DocxBuildError(f'未找到 table_index {table_index}',
+                             location.get('placeholder', ''))
     table = tables[table_index]
     if row_index < 0 or row_index >= len(table.rows):
-        raise ValueError(f'未找到 row_index {row_index}')
-
+        raise DocxBuildError(f'未找到 row_index {row_index}',
+                             location.get('placeholder', ''))
     row = table.rows[row_index]
     if col_index < 0 or col_index >= len(row.cells):
-        raise ValueError(f'未找到 col_index {col_index}')
+        raise DocxBuildError(f'未找到 col_index {col_index}',
+                             location.get('placeholder', ''))
 
     cell = row.cells[col_index]
 
@@ -120,7 +154,6 @@ def _set_cell_text(cell, value):
 
 def _cell_has_marker(cell):
     """检查单元格文本中是否包含 {xxx} 标记"""
-    import re
     for p in cell.paragraphs:
         if re.search(r'\{[^}]+\}', p.text or ''):
             return True
@@ -137,18 +170,37 @@ def apply_table_field(doc, field_def, rows_data):
 
     说明:
         - 只覆盖包含 {xxx} 标记的单元格，无标记的单元格保留原始内容
+        - 对 malformed 文档抛出 DocxBuildError 而非原始异常
     """
+    field_label = field_def.get('label', field_def.get('key', 'table'))
+    try:
+        _apply_table_field_impl(doc, field_def, rows_data)
+    except DocxBuildError:
+        raise
+    except Exception as e:
+        _log.error(
+            '表格字段写入失败: %s, error=%s', field_label, e, exc_info=True,
+        )
+        raise DocxBuildError(
+            f'"{field_label}" 表格写入失败: {e}',
+            field_label, field_def.get('key', ''),
+        ) from e
+
+
+def _apply_table_field_impl(doc, field_def, rows_data):
+    """apply_table_field 的内部实现，异常由外层包装"""
     location = field_def.get('location', {})
     table_index = location.get('table_index', -1)
     template_row_index = location.get('template_row_index', 0)
 
     tables = doc.tables
     if table_index < 0 or table_index >= len(tables):
-        raise ValueError(f'未找到 table_index {table_index}')
-
+        raise DocxBuildError(f'未找到 table_index {table_index}',
+                             field_def.get('label', ''))
     table = tables[table_index]
     if template_row_index < 0 or template_row_index >= len(table.rows):
-        raise ValueError(f'未找到 template_row_index {template_row_index}')
+        raise DocxBuildError(f'未找到 template_row_index {template_row_index}',
+                             field_def.get('label', ''))
 
     columns = field_def.get('columns', [])
     template_row = table.rows[template_row_index]
@@ -294,7 +346,7 @@ def _replace_first_marker_in_cell(cell, value):
     for para in cell.paragraphs:
         elem = para._p
         text = _get_para_text(elem)
-        marker = re.search(r'\{\{?(.+?)\}\}?', text)
+        marker = re.search(r'\{([^}]+)\}', text)  # 只匹配完整的 {xxx} 占位符
         if marker and _replace_in_para(elem, marker.group(0), value):
             return True
     return False
@@ -318,34 +370,32 @@ def get_table_count(doc):
 
 def dump_body_structure(docx_path):
     """调试用：打印文档 body 结构"""
-    import logging
-    from docx import Document
-    doc = Document(docx_path)
+    from docx import Document as _Document
+    doc = _Document(docx_path)
     body = doc.element.body
 
-    from docx.oxml.ns import qn
-
+    from docx.oxml.ns import qn as _qn
     para_idx = 0
     table_idx = 0
     for child in body:
         tag = child.tag.split('}')[-1] if '}' in child.tag else child.tag
         if tag == 'p':
             text = ''
-            for t in child.iter(qn('w:t')):
+            for t in child.iter(_qn('w:t')):
                 if t.text:
                     text += t.text
             logging.debug('  P[%d]: %s', para_idx, text[:80])
             para_idx += 1
         elif tag == 'tbl':
-            rows = child.findall(qn('w:tr'))
+            rows = child.findall(_qn('w:tr'))
             logging.debug('  TABLE[%d]: %d 行', table_idx, len(rows))
             for ri, row in enumerate(rows):
-                cells = row.findall(qn('w:tc'))
+                cells = row.findall(_qn('w:tc'))
                 cell_texts = []
                 for cell in cells:
                     ct = ''
-                    for p in cell.findall(qn('w:p')):
-                        for t in p.iter(qn('w:t')):
+                    for p in cell.findall(_qn('w:p')):
+                        for t in p.iter(_qn('w:t')):
                             if t.text:
                                 ct += t.text
                     cell_texts.append(ct.strip())
@@ -364,6 +414,8 @@ def generate_from_scratch(template_def, values, output_path):
     返回:
         output_path
     """
+    from utils.security import MAX_TABLE_ROWS, MAX_TABLE_COLUMNS
+
     doc = Document()
 
     # 设置默认字体
@@ -383,6 +435,10 @@ def generate_from_scratch(template_def, values, output_path):
             # 表格字段
             rows_data = values.get(field['key'], [])
             columns = field.get('columns', [])
+            if len(rows_data) > MAX_TABLE_ROWS:
+                raise ValueError(f'表格行数超过限制 ({MAX_TABLE_ROWS})')
+            if len(columns) > MAX_TABLE_COLUMNS:
+                raise ValueError(f'表格列数超过限制 ({MAX_TABLE_COLUMNS})')
             if columns:
                 table = doc.add_table(rows=1 + len(rows_data), cols=len(columns))
                 table.style = 'Table Grid'
@@ -413,5 +469,9 @@ def generate_from_scratch(template_def, values, output_path):
             run_label.bold = True
             p.add_run(value)
 
-    doc.save(output_path)
+    try:
+        doc.save(output_path)
+    except Exception as e:
+        _log.error('从模板直接生成合同保存失败: %s', e, exc_info=True)
+        raise DocxBuildError(f'保存合同文档失败: {e}') from e
     return output_path

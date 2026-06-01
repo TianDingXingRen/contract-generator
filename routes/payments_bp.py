@@ -1,36 +1,43 @@
 """Payment plan routes: save, confirm, list, export, API."""
 
 import os
+import uuid
 
 from flask import render_template, request, redirect, url_for, send_file, jsonify
 
 import ledger_store
 import xlsx_exporter
 from utils import helpers
-from utils.security import MAX_PLAN_ROWS
+from utils.security import MAX_PLAN_ROWS, MAX_TEXT_VALUE_LENGTH, limit_text
 
 
 def _payment_row_from_form(idx, form):
     prefix = f'plan_{idx}_'
-    paid_amount = helpers.float_or_none(form.get(prefix + 'paid_amount')) or 0
+    paid_amount = max(0, helpers.float_or_none(form.get(prefix + 'paid_amount')) or 0)
+    ratio = helpers.float_or_none(form.get(prefix + 'ratio'))
+    if ratio is not None and (ratio < 0 or ratio > 100):
+        ratio = max(0.0, min(100.0, ratio))
+    due_amount = helpers.float_or_none(form.get(prefix + 'due_amount'))
+    if due_amount is not None:
+        due_amount = max(0.0, due_amount)
     return {
         'id': form.get(prefix + 'id', '').strip(),
-        'phase_name': form.get(prefix + 'phase_name', '').strip(),
+        'phase_name': limit_text(form.get(prefix + 'phase_name', '').strip(), 120),
         'payment_type': form.get(prefix + 'payment_type', 'conditional').strip() or 'conditional',
-        'trigger_event': form.get(prefix + 'trigger_event', '').strip(),
+        'trigger_event': limit_text(form.get(prefix + 'trigger_event', '').strip(), 200),
         'trigger_days': helpers.int_or_none(form.get(prefix + 'trigger_days')),
         'expected_trigger_date': helpers.normalize_date(form.get(prefix + 'expected_trigger_date')) or form.get(prefix + 'expected_trigger_date', '').strip(),
         'due_date': helpers.normalize_date(form.get(prefix + 'due_date')) or form.get(prefix + 'due_date', '').strip(),
-        'ratio': helpers.float_or_none(form.get(prefix + 'ratio')),
-        'due_amount': helpers.float_or_none(form.get(prefix + 'due_amount')),
+        'ratio': ratio,
+        'due_amount': due_amount,
         'paid_amount': paid_amount,
         'paid_date': helpers.normalize_date(form.get(prefix + 'paid_date')) or form.get(prefix + 'paid_date', '').strip(),
-        'condition_text': form.get(prefix + 'condition_text', '').strip(),
-        'source_text': form.get(prefix + 'source_text', '').strip(),
+        'condition_text': limit_text(form.get(prefix + 'condition_text', '').strip(), MAX_TEXT_VALUE_LENGTH),
+        'source_text': limit_text(form.get(prefix + 'source_text', '').strip(), MAX_TEXT_VALUE_LENGTH),
         'confidence': form.get(prefix + 'confidence', 'low').strip() or 'low',
         'confirm_status': form.get(prefix + 'confirm_status', 'pending').strip() or 'pending',
         'payment_status': form.get(prefix + 'payment_status', 'unpaid').strip() or 'unpaid',
-        'remark': form.get(prefix + 'remark', '').strip(),
+        'remark': limit_text(form.get(prefix + 'remark', '').strip(), 500),
     }
 
 
@@ -143,7 +150,7 @@ def register(app):
     def export_next_month_payments():
         start, end = helpers.next_month_range()
         plans = ledger_store.next_month_payment_plans(start, end)
-        filename = f'next_month_payments_{start}_{end}.xlsx'
+        filename = f'next_month_payments_{start}_{end}_{uuid.uuid4().hex[:8]}.xlsx'
         output_path = os.path.join(helpers.OUTPUT_FOLDER, filename)
         xlsx_exporter.export_payment_plans(output_path, plans, title=f'{start} 至 {end} 付款计划')
         return send_file(

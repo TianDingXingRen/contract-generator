@@ -17,6 +17,28 @@
 </head>
 <body class="min-h-screen bg-base-200">
 
+{% macro nav_links(desktop=true) %}
+    {% set cls = 'btn btn-ghost btn-sm' if desktop else '' %}
+    <li><a href="{{ url_for('create_template') }}" class="{{ cls }}">
+        <i data-lucide="pen-line" class="w-4 h-4"></i> 编制模板
+    </a></li>
+    <li><a href="{{ url_for('list_templates') }}" class="{{ cls }}">
+        <i data-lucide="layout-grid" class="w-4 h-4"></i> 生成合同
+    </a></li>
+    <li><a href="{{ url_for('contract_ledger') }}" class="{{ cls }}">
+        <i data-lucide="book-open" class="w-4 h-4"></i> 合同台账
+    </a></li>
+    <li><a href="{{ url_for('payment_plan_list') }}" class="{{ cls }}">
+        <i data-lucide="calendar-days" class="w-4 h-4"></i> 付款计划
+    </a></li>
+    <li><a href="{{ url_for('diagnostics') }}" class="{{ cls }}">
+        <i data-lucide="activity" class="w-4 h-4"></i> 诊断
+    </a></li>
+    <li><a href="{{ url_for('backups') }}" class="{{ cls }}">
+        <i data-lucide="database-backup" class="w-4 h-4"></i> 备份
+    </a></li>
+{% endmacro %}
+
 <!-- Navbar -->
 <div class="navbar bg-primary text-primary-content shadow-lg px-4 lg:px-8">
     <div class="navbar-start">
@@ -27,27 +49,7 @@
     </div>
     <div class="navbar-center hidden lg:flex">
         <ul class="menu menu-horizontal gap-1 px-1">
-            <li><a href="{{ url_for('builder_page') }}" class="btn btn-ghost btn-sm">
-                <i data-lucide="blocks" class="w-4 h-4"></i> 模板构建器
-            </a></li>
-            <li><a href="{{ url_for('create_template') }}" class="btn btn-ghost btn-sm">
-                <i data-lucide="pen-line" class="w-4 h-4"></i> 编制模板
-            </a></li>
-            <li><a href="{{ url_for('list_templates') }}" class="btn btn-ghost btn-sm">
-                <i data-lucide="layout-grid" class="w-4 h-4"></i> 生成合同
-            </a></li>
-            <li><a href="{{ url_for('contract_ledger') }}" class="btn btn-ghost btn-sm">
-                <i data-lucide="book-open" class="w-4 h-4"></i> 合同台账
-            </a></li>
-            <li><a href="{{ url_for('payment_plan_list') }}" class="btn btn-ghost btn-sm">
-                <i data-lucide="calendar-days" class="w-4 h-4"></i> 付款计划
-            </a></li>
-            <li><a href="{{ url_for('diagnostics') }}" class="btn btn-ghost btn-sm">
-                <i data-lucide="activity" class="w-4 h-4"></i> 诊断
-            </a></li>
-            <li><a href="{{ url_for('backups') }}" class="btn btn-ghost btn-sm">
-                <i data-lucide="database-backup" class="w-4 h-4"></i> 备份
-            </a></li>
+            {{ nav_links(desktop=true) }}
         </ul>
     </div>
     <div class="navbar-end">
@@ -57,13 +59,7 @@
                 <i data-lucide="menu" class="w-5 h-5"></i>
             </label>
             <ul tabindex="0" class="dropdown-content menu p-2 shadow bg-base-100 rounded-box w-52 mt-3 z-50">
-                <li><a href="{{ url_for('builder_page') }}">模板构建器</a></li>
-                <li><a href="{{ url_for('create_template') }}">编制模板</a></li>
-                <li><a href="{{ url_for('list_templates') }}">生成合同</a></li>
-                <li><a href="{{ url_for('contract_ledger') }}">合同台账</a></li>
-                <li><a href="{{ url_for('payment_plan_list') }}">付款计划</a></li>
-                <li><a href="{{ url_for('diagnostics') }}">诊断</a></li>
-                <li><a href="{{ url_for('backups') }}">备份</a></li>
+                {{ nav_links(desktop=false) }}
             </ul>
         </div>
     </div>

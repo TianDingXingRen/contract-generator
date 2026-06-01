@@ -1,6 +1,8 @@
 param(
     [string]$AppDir = $PSScriptRoot,
-    [switch]$NoPrompt
+    [switch]$NoPrompt,
+    [string]$HostAddr = "127.0.0.1",
+    [int]$Port = 5000
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,22 +15,15 @@ $LegacyLauncherPaths = @(
     (Join-Path $StartupDir "ContractLedgerTool.vbs")
 )
 
-$AppExe = Join-Path $AppDir "ContractLedgerTool.exe"
-$AppPy = Join-Path $AppDir "app.py"
-if (Test-Path -LiteralPath $AppExe) {
-    $Command = "`"$AppExe`" --no-browser"
-} elseif (Test-Path -LiteralPath $AppPy) {
-    $VenvPython = Join-Path $AppDir ".venv\Scripts\python.exe"
-    $PythonExe = if (Test-Path -LiteralPath $VenvPython) {
-        $VenvPython
-    } else {
-        $python = Get-Command python -ErrorAction SilentlyContinue
-        if ($python) { $python.Source } else { "python" }
-    }
-    $Command = "`"$PythonExe`" `"$AppPy`" --no-browser"
-} else {
-    throw "Application entry point was not found in $AppDir"
+# 使用 start.ps1 -NoBrowser 来后台启动服务，不弹浏览器
+$StartPs1 = Join-Path $AppDir "start.ps1"
+if (-not (Test-Path -LiteralPath $StartPs1)) {
+    throw "未找到 start.ps1: $StartPs1"
 }
+$PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+
+# 构建命令行：powershell -File start.ps1 -HostAddr 127.0.0.1 -Port 5000 -NoBrowser
+$Command = "`"$PowerShellExe`" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$StartPs1`" -HostAddr $HostAddr -Port $Port -NoBrowser"
 
 try {
     New-Item -ItemType Directory -Force -Path $StartupDir | Out-Null
@@ -39,21 +34,21 @@ try {
     }
     $EscapedAppDir = $AppDir.Replace('"', '""')
     $EscapedCommand = $Command.Replace('"', '""')
-    $Content = @"
-' Command: $Command
+    $VbsContent = @"
+' 合同管理工具 - 开机后台启动服务（静默，不弹出浏览器）
 Set shell = CreateObject("WScript.Shell")
 shell.CurrentDirectory = "$EscapedAppDir"
 shell.Run "$EscapedCommand", 0, False
 "@
-    Set-Content -LiteralPath $LauncherPath -Value $Content -Encoding Unicode
-    Write-Host "Auto-start is enabled." -ForegroundColor Green
-    Write-Host "Application: $AppDir"
-    Write-Host "Launcher: $LauncherPath"
+    Set-Content -LiteralPath $LauncherPath -Value $VbsContent -Encoding Unicode
+    Write-Host "开机自启已启用（后台静默启动服务）" -ForegroundColor Green
+    Write-Host "应用目录: $AppDir"
+    Write-Host "启动项: $LauncherPath"
 } catch {
-    Write-Host "Failed to enable auto-start: $_" -ForegroundColor Red
+    Write-Host "启用开机自启失败: $_" -ForegroundColor Red
     exit 1
 }
 
 if (-not $NoPrompt) {
-    Read-Host "Press Enter to close"
+    Read-Host "按 Enter 关闭"
 }

@@ -235,7 +235,7 @@
                 <input type="hidden" name="plan_${i}_expected_trigger_date" value="">
                 <span class="confidence-badge badge badge-ghost badge-xs mt-1">低</span>
             </td>
-            <td><select name="plan_${i}_confirm_status" class="select select-bordered select-xs">${optionHtml([['pending','待确认'],['confirmed','已确认'],['void','已作废']], 'confirmed')}</select></td>
+            <td><select name="plan_${i}_confirm_status" class="select select-bordered select-xs">${optionHtml([['pending','待确认'],['confirmed','已确认'],['void','已作废']], 'pending')}</select></td>
             <td><select name="plan_${i}_payment_status" class="select select-bordered select-xs">${optionHtml([['unpaid','未付款'],['partial','部分付款'],['paid','已付款']], 'unpaid')}</select></td>
             <td><select name="plan_${i}_payment_type" class="select select-bordered select-xs">${optionHtml([['conditional','条件触发'],['fixed_date','固定日期']], 'conditional')}</select></td>
             <td><input name="plan_${i}_trigger_event" value="" class="input input-bordered input-xs w-20"></td>

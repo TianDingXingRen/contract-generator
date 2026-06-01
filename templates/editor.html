@@ -270,8 +270,10 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/formula-engine.js') }}"></script>
 <script>
     const fields = {{ fields|tojson }};
+    window.CT_fields = fields;
     const totalFields = {{ field_count }};
     const filledCount = document.getElementById('filledCount');
     const progressFill = document.getElementById('progressFill');
@@ -589,76 +591,13 @@
         document.getElementById('table_data_' + fid).value = JSON.stringify(rows);
     }
 
-    // ── Calculated fields ──
-    function triggerCalc(changedId) {
-        const changedField = fields.find(f => f.id === changedId);
-        if (!changedField || !changedField.key) return;
-        const changedKey = changedField.key;
-        document.querySelectorAll('.calc-result').forEach(el => {
-            const depends = JSON.parse(el.dataset.depends || '[]');
-            if (depends.includes(changedKey)) { recalcField(el); }
-        });
-    }
+    // ── Calculated fields (from formula-engine.js) ──
+    var triggerCalc = window.CT_triggerCalc;
+    var recalcField = window.CT_recalcField;
+    var recalcAllFields = window.CT_recalcAllFields;
 
-    function recalcField(el) {
-        const fid = parseInt(el.id.replace('calc_', ''));
-        const formula = el.dataset.formula;
-        const decimals = parseInt(el.dataset.decimals || 2);
-        const context = {};
-        fields.forEach(f => {
-            const key = f.key;
-            if (!key) return;
-            const item = document.getElementById('field_' + f.id);
-            if (!item) return;
-            const input = item.querySelector('.field-input, .field-select, textarea');
-            if (f.field_type === 'table') {
-                try {
-                    const data = JSON.parse(document.getElementById('table_data_' + f.id).value || '[]');
-                    data.forEach((row, ri) => {
-                        Object.keys(row).forEach(ck => {
-                            context[`${key}.${ck}`] = parseFloat(row[ck]) || 0;
-                        });
-                    });
-                } catch(e) {}
-            } else if (input) {
-                const val = parseFloat(input.value);
-                context[key] = isNaN(val) ? (input.value || 0) : val;
-            }
-        });
-        try {
-            let result = safeEval(formula, context);
-            if (typeof result === 'number') { result = result.toFixed(decimals); }
-            el.value = result;
-            document.getElementById('calc_input_' + fid).value = result;
-        } catch(e) { el.value = ''; el.placeholder = '公式错误'; }
-    }
-
-    function recalcAllFields() {
-        document.querySelectorAll('.calc-result').forEach(el => recalcField(el));
-    }
-
-    // ── Safe eval ──
-    function safeEval(expr, context) {
-        if (!expr || !expr.trim()) return 0;
-        expr = expr.replace(/SUM\(([^)]+)\)/g, function(match, args) {
-            const vals = args.split(',').map(s => {
-                s = s.trim();
-                if (s in context) return parseFloat(context[s]) || 0;
-                if (!isNaN(parseFloat(s))) return parseFloat(s);
-                return 0;
-            });
-            return vals.reduce((a, b) => a + b, 0);
-        });
-        let resolved = expr;
-        for (const [key, val] of Object.entries(context)) {
-            const re = new RegExp('\\b' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'g');
-            resolved = resolved.replace(re, parseFloat(val) || 0);
-        }
-        try {
-            if (/[^0-9+\-*/().,\s]/.test(resolved)) return 0;
-            return Function('"use strict"; return (' + resolved + ')')();
-        } catch(e) { return 0; }
-    }
+    // ── Safe eval (from formula-engine.js) ──
+    var safeEval = window.CT_safeEval;
 
     // ── Save defaults ──
     document.getElementById('saveDefaultsBtn').addEventListener('click', function() {
@@ -834,6 +773,11 @@
     updateProgress();
 
     function submitPreview() {
+        var templateName = "{{ template_name }}";
+        if (!templateName || templateName === 'None' || templateName === '未命名') {
+            showToast('请先保存模板后再预览', 'error');
+            return;
+        }
         var form = document.getElementById('editorForm');
         var originalAction = form.action;
         var originalTarget = form.target;

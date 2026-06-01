@@ -1,3 +1,4 @@
-flask>=3.0
-python-docx>=1.0
-pywin32>=306; platform_system=="Windows"
+flask>=3.0,<4.0
+python-docx>=1.0,<2.0
+openpyxl>=3.1,<4.0
+pywin32>=300; sys_platform == "win32"

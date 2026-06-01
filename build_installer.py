@@ -18,7 +18,6 @@ INSTALLER_EXE_NAME = 'ContractLedgerTool_OnlineInstaller'
 APP_FILES = [
     'app.py',
     'config.py',
-    'doc_processor.py',
     'docx_builder.py',
     'field_eval.py',
     'ledger_store.py',
@@ -27,9 +26,13 @@ APP_FILES = [
     'template_def.py',
     'xlsx_exporter.py',
     'requirements.txt',
+    'README.md',
     'setup_autostart.ps1',
     'setup_autostart_remove.ps1',
 ]
+
+# 自启动运行时需要的脚本（位于 installer_assets/，需复制到 app 目录）
+LAUNCHER_SCRIPTS = ['start.ps1', 'stop.ps1']
 
 APP_DIRS = [
     'routes',
@@ -174,6 +177,12 @@ def main():
     for name in APP_DIRS:
         copy_tree(ROOT / name, app_dir / name)
     copy_tree(ROOT / 'static', app_dir / 'static')
+
+    # 复制自启动脚本到 app 目录（从 installer_assets/ 源）
+    for script in LAUNCHER_SCRIPTS:
+        src = ASSETS / script
+        if src.is_file():
+            copy_file(src, app_dir / script)
 
     templates_dir = app_dir / 'templates'
     uploads_dir = app_dir / 'uploads'
